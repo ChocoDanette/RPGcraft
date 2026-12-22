@@ -1,12 +1,18 @@
 // RPGcraft - monde de blocs (voxels)
 //
-// Le terrain est stocke dans un tableau 3D de blocs. Pour l'afficher, on
-// construit une "display list" : une liste de commandes pretes a etre envoyees
-// au GPU de la DS par DMA. On ne garde que les faces visibles (celles qui
-// touchent de l'air), ce qui reste bien en dessous de la limite materielle
-// de 2048 polygones par image.
+// Le terrain est stocke dans un tableau 3D de blocs, decoupe en chunks de
+// 8 x 8 colonnes. Chaque chunk a une "display list" : une liste de commandes
+// pretes a etre envoyees au GPU de la DS par DMA. On n'y met que les faces
+// visibles (celles qui touchent de l'air), et les faces laterales identiques
+// empilees sont fusionnees en un seul grand rectangle.
+//
+// Le GPU de la DS accepte au plus 2048 polygones et 6144 sommets par image,
+// soit 1536 quads. A l'affichage, on ne dessine que les chunks dans le champ
+// de la camera, du plus proche au plus lointain, sans depasser ce budget.
 
 #include <math.h>
+#include <stdlib.h>
+#include <string.h>
 
 #include <nds.h>
 #include <NEMain.h>
@@ -14,6 +20,35 @@
 #include "world.h"
 
 static uint8_t blocks[WORLD_W][WORLD_H][WORLD_D];
+
+typedef struct {
+    uint32_t *list;   // display list (NULL si le chunk est vide)
+    int quads;        // nombre de quads dans la liste
+    int max_y;        // hauteur du plus haut bloc + 1 (pour la visibilite)
+    bool dirty;       // a reconstruire
+} Chunk;
+
+static Chunk chunks[CHUNKS_X][CHUNKS_Z];
+
+static int drawn_quads, drawn_chunks;
+
+const char *World_BlockName(BlockType type)
+{
+    static const char *names[BLOCK_COUNT] = {
+        [BLOCK_AIR]    = "air",
+        [BLOCK_GRASS]  = "herbe",
+        [BLOCK_DIRT]   = "terre",
+        [BLOCK_STONE]  = "pierre",
+        [BLOCK_SAND]   = "sable",
+        [BLOCK_WATER]  = "eau",
+        [BLOCK_SNOW]   = "neige",
+        [BLOCK_WOOD]   = "bois",
+        [BLOCK_LEAVES] = "feuilles",
+    };
+    if (type >= BLOCK_COUNT)
+        return "?";
+    return names[type];
+}
 
 // ---------------------------------------------------------------------------
 // Generation
@@ -32,13 +67,28 @@ static uint32_t rng_next(void)
     return x;
 }
 
-// Bruit de valeur : une grille grossiere de valeurs aleatoires (0..255),
-// interpolee entre les points.
-#define NOISE_CELLS 5 // (16 / 4) + 1 points pour une cellule de 4 blocs
+// Bruit de valeur : une grille de valeurs aleatoires (0..255) espacees de
+// "cell" blocs, interpolee entre les points.
+#define MAX_GRID 17 // 64 / 4 + 1
 
-static int noise_interp(uint8_t grid[NOISE_CELLS][NOISE_CELLS], int cell,
-                        int x, int z)
+typedef struct {
+    int cell;
+    int size; // points par cote
+    uint8_t v[MAX_GRID][MAX_GRID];
+} NoiseGrid;
+
+static void noise_init(NoiseGrid *g, int cell)
 {
+    g->cell = cell;
+    g->size = WORLD_W / cell + 1;
+    for (int i = 0; i < g->size; i++)
+        for (int j = 0; j < g->size; j++)
+            g->v[i][j] = rng_next() & 0xFF;
+}
+
+static int noise_sample(const NoiseGrid *g, int x, int z)
+{
+    int cell = g->cell;
     int gx = x / cell, gz = z / cell;
     int fx = ((x % cell) * 256) / cell; // 0..255
     int fz = ((z % cell) * 256) / cell;
@@ -47,8 +97,8 @@ static int noise_interp(uint8_t grid[NOISE_CELLS][NOISE_CELLS], int cell,
     fx = (fx * fx * (768 - 2 * fx)) >> 16;
     fz = (fz * fz * (768 - 2 * fz)) >> 16;
 
-    int a = grid[gx][gz], b = grid[gx + 1][gz];
-    int c = grid[gx][gz + 1], d = grid[gx + 1][gz + 1];
+    int a = g->v[gx][gz], b = g->v[gx + 1][gz];
+    int c = g->v[gx][gz + 1], d = g->v[gx + 1][gz + 1];
     int top = a + (((b - a) * fx) >> 8);
     int bot = c + (((d - c) * fx) >> 8);
     return top + (((bot - top) * fz) >> 8);
@@ -57,12 +107,15 @@ static int noise_interp(uint8_t grid[NOISE_CELLS][NOISE_CELLS], int cell,
 static void place_tree(int x, int z)
 {
     int h = World_GetHeight(x, z);
-    if (h + 3 > WORLD_H)
+    int trunk = 2 + (rng_next() & 1);
+    if (h + trunk + 1 > WORLD_H)
         return;
 
-    for (int i = 0; i < 2; i++)
+    for (int i = 0; i < trunk; i++)
         blocks[x][h + i][z] = BLOCK_WOOD;
 
+    // Feuillage : 3 x 3 au sommet du tronc, plus une croix au-dessus
+    int top = h + trunk;
     for (int dx = -1; dx <= 1; dx++)
     {
         for (int dz = -1; dz <= 1; dz++)
@@ -70,38 +123,38 @@ static void place_tree(int x, int z)
             int lx = x + dx, lz = z + dz;
             if (lx < 0 || lx >= WORLD_W || lz < 0 || lz >= WORLD_D)
                 continue;
-            if (blocks[lx][h + 2][lz] == BLOCK_AIR)
-                blocks[lx][h + 2][lz] = BLOCK_LEAVES;
+            if (blocks[lx][top - 1][lz] == BLOCK_AIR)
+                blocks[lx][top - 1][lz] = BLOCK_LEAVES;
+            if (top < WORLD_H && (dx == 0 || dz == 0)
+                && blocks[lx][top][lz] == BLOCK_AIR)
+                blocks[lx][top][lz] = BLOCK_LEAVES;
         }
     }
+}
+
+static void mark_all_dirty(void)
+{
+    for (int cx = 0; cx < CHUNKS_X; cx++)
+        for (int cz = 0; cz < CHUNKS_Z; cz++)
+            chunks[cx][cz].dirty = true;
 }
 
 void World_Generate(uint32_t seed)
 {
     rng_state = seed ? seed : 0x12345678;
 
-    uint8_t coarse[NOISE_CELLS][NOISE_CELLS];
-    for (int i = 0; i < NOISE_CELLS; i++)
-        for (int j = 0; j < NOISE_CELLS; j++)
-            coarse[i][j] = rng_next() & 0xFF;
-
-    // Deuxieme octave plus fine (cellules de 2 blocs) pour du relief.
-    uint8_t fine[9][9];
-    for (int i = 0; i < 9; i++)
-        for (int j = 0; j < 9; j++)
-            fine[i][j] = rng_next() & 0xFF;
+    // Trois "octaves" : grandes collines, relief moyen, details
+    static NoiseGrid big, mid, small;
+    noise_init(&big, 16);
+    noise_init(&mid, 8);
+    noise_init(&small, 4);
 
     for (int x = 0; x < WORLD_W; x++)
     {
         for (int z = 0; z < WORLD_D; z++)
         {
-            int n = noise_interp(coarse, 4, x, z) * 3;
-
-            // Interpolation sur la grille fine (cellule 2)
-            int gx = x / 2, gz = z / 2;
-            int f = (fine[gx][gz] + fine[gx + 1][gz] + fine[gx][gz + 1]
-                     + fine[gx + 1][gz + 1]) / 4;
-            n = (n + f) / 4; // 0..255
+            int n = (noise_sample(&big, x, z) * 4 + noise_sample(&mid, x, z) * 2
+                     + noise_sample(&small, x, z)) / 7; // 0..255
 
             // La moyenne de plusieurs valeurs aleatoires reste proche de 128 :
             // on etire autour du milieu pour avoir plus de relief.
@@ -111,9 +164,8 @@ void World_Generate(uint32_t seed)
             if (n > 255)
                 n = 255;
 
-            // Hauteur entre 1 et WORLD_H - 2 (on garde de la place pour
-            // les arbres)
-            int h = 1 + (n * (WORLD_H - 2)) / 256;
+            // Hauteur entre 1 et WORLD_H - 3 (de la place pour les arbres)
+            int h = 1 + (n * (WORLD_H - 3)) / 256;
 
             for (int y = 0; y < WORLD_H; y++)
             {
@@ -122,42 +174,44 @@ void World_Generate(uint32_t seed)
                 {
                     if (y == h - 1)
                     {
-                        if (h <= 2)
+                        if (h <= SEA_LEVEL)
                             t = BLOCK_SAND;
-                        else if (h >= WORLD_H - 2)
+                        else if (h >= WORLD_H - 3)
                             t = BLOCK_SNOW;
                         else
                             t = BLOCK_GRASS;
                     }
                     else if (y >= h - 3)
                     {
-                        t = BLOCK_DIRT;
+                        t = (h <= SEA_LEVEL) ? BLOCK_SAND : BLOCK_DIRT;
                     }
                     else
                     {
                         t = BLOCK_STONE;
                     }
                 }
-                else if (y < 2)
+                else if (y < SEA_LEVEL - 1)
                 {
-                    t = BLOCK_WATER; // niveau de la mer
+                    t = BLOCK_WATER;
                 }
                 blocks[x][y][z] = t;
             }
         }
     }
 
-    // Quelques arbres sur l'herbe
-    for (int i = 0; i < 6; i++)
+    // Des arbres sur l'herbe
+    for (int i = 0; i < 70; i++)
     {
         int x = 1 + rng_next() % (WORLD_W - 2);
         int z = 1 + rng_next() % (WORLD_D - 2);
         int h = World_GetHeight(x, z);
-        if (h > 0 && blocks[x][h - 1][z] == BLOCK_GRASS)
+        if (h > 0 && blocks[x][h - 1][z] == BLOCK_GRASS
+            && blocks[x][h][z] == BLOCK_AIR)
             place_tree(x, z);
     }
 
-    World_BuildMesh();
+    mark_all_dirty();
+    World_Update();
 }
 
 BlockType World_GetBlock(int x, int y, int z)
@@ -167,11 +221,43 @@ BlockType World_GetBlock(int x, int y, int z)
     return blocks[x][y][z];
 }
 
+static void mark_dirty(int x, int z)
+{
+    if (x < 0 || x >= WORLD_W || z < 0 || z >= WORLD_D)
+        return;
+    chunks[x / CHUNK_SIZE][z / CHUNK_SIZE].dirty = true;
+}
+
 void World_SetBlock(int x, int y, int z, BlockType type)
 {
     if (x < 0 || x >= WORLD_W || y < 0 || y >= WORLD_H || z < 0 || z >= WORLD_D)
         return;
+
+    // Un trou sous le niveau de la mer se remplit d'eau si de l'eau le touche
+    if (type == BLOCK_AIR && y < SEA_LEVEL - 1)
+    {
+        static const int n[5][3] = {
+            {1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}, {0, 1, 0}
+        };
+        for (int i = 0; i < 5; i++)
+        {
+            if (World_GetBlock(x + n[i][0], y + n[i][1], z + n[i][2])
+                == BLOCK_WATER)
+            {
+                type = BLOCK_WATER;
+                break;
+            }
+        }
+    }
+
     blocks[x][y][z] = type;
+
+    // Le chunk du bloc, et ses voisins si le bloc est sur un bord
+    mark_dirty(x, z);
+    mark_dirty(x - 1, z);
+    mark_dirty(x + 1, z);
+    mark_dirty(x, z - 1);
+    mark_dirty(x, z + 1);
 }
 
 int World_GetHeight(int x, int z)
@@ -223,7 +309,7 @@ bool World_Raycast(const Ray *ray, int *bx, int *by, int *bz, float *t_out)
     }
 
     float t = 0.0f;
-    for (int iter = 0; iter < 256; iter++)
+    for (int iter = 0; iter < 512; iter++)
     {
         BlockType b = World_GetBlock(pos[0], pos[1], pos[2]);
         if (b != BLOCK_AIR)
@@ -235,7 +321,7 @@ bool World_Raycast(const Ray *ray, int *bx, int *by, int *bz, float *t_out)
             return true;
         }
 
-        // Sous le monde, ou trop loin : abandon
+        // Sous le monde : abandon
         if (pos[1] < 0 && step[1] <= 0)
             return false;
 
@@ -254,7 +340,7 @@ bool World_Raycast(const Ray *ray, int *bx, int *by, int *bz, float *t_out)
 }
 
 // ---------------------------------------------------------------------------
-// Maillage (display list)
+// Maillage des chunks (display lists)
 // ---------------------------------------------------------------------------
 
 // Couleurs de base (RGB 0..31) de chaque type de bloc.
@@ -275,6 +361,7 @@ enum { FACE_TOP, FACE_PX, FACE_NX, FACE_PZ, FACE_NZ, FACE_COUNT };
 static const int face_light[FACE_COUNT] = { 16, 13, 11, 12, 9 };
 
 // Sommets des faces (en blocs), dans le sens anti-horaire vu de l'exterieur.
+// Pour les faces laterales, y = 1 designe le haut de la pile fusionnee.
 static const int8_t face_verts[FACE_COUNT][4][3] = {
     [FACE_TOP] = { {0, 1, 0}, {0, 1, 1}, {1, 1, 1}, {1, 1, 0} },
     [FACE_PX]  = { {1, 0, 0}, {1, 1, 0}, {1, 1, 1}, {1, 0, 1} },
@@ -290,15 +377,12 @@ static const int8_t face_dir[FACE_COUNT][3] = {
     [FACE_NZ]  = { 0, 0, -1 },
 };
 
-// Le GPU accepte au plus 2048 polygones par image. On garde de la marge pour
-// les villageois, l'interface, etc.
-#define MAX_QUADS 1600
 // Mots par quad : 1 (commandes) + 1 (couleur) + 3*2 (sommets) + 1 + 2
 #define WORDS_PER_QUAD 11
+#define MAX_CHUNK_QUADS 1200
 
-// [0] = nombre de mots, puis BEGIN, quads, END
-static uint32_t display_list[1 + 2 + MAX_QUADS * WORDS_PER_QUAD + 1];
-static int quad_count;
+// Liste de travail ; la liste definitive est copiee a la bonne taille.
+static uint32_t scratch[1 + 2 + MAX_CHUNK_QUADS * WORDS_PER_QUAD + 1];
 
 static bool face_visible(BlockType self, BlockType other)
 {
@@ -315,73 +399,114 @@ static int clamp31(int v)
     return v < 0 ? 0 : (v > 31 ? 31 : v);
 }
 
-void World_BuildMesh(void)
+static uint32_t *emit_quad(uint32_t *p, uint16_t color, const int16_t v[4][3])
 {
-    uint32_t *p = &display_list[1];
+    *p++ = FIFO_COMMAND_PACK(FIFO_COLOR, FIFO_VERTEX16, FIFO_VERTEX16,
+                             FIFO_VERTEX16);
+    *p++ = color;
+    for (int i = 0; i < 3; i++)
+    {
+        *p++ = VERTEX_PACK(v[i][0], v[i][1]);
+        *p++ = (uint16_t)v[i][2];
+    }
+    *p++ = FIFO_COMMAND_PACK(FIFO_VERTEX16, FIFO_NOP, FIFO_NOP, FIFO_NOP);
+    *p++ = VERTEX_PACK(v[3][0], v[3][1]);
+    *p++ = (uint16_t)v[3][2];
+    return p;
+}
+
+static uint16_t face_color(BlockType t, int f, int shade_offset)
+{
+    int light = face_light[f];
+    int r = clamp31((block_rgb[t][0] * light) / 16 - shade_offset);
+    int g = clamp31((block_rgb[t][1] * light) / 16 - shade_offset);
+    int b = clamp31((block_rgb[t][2] * light) / 16 - shade_offset);
+    return RGB15(r, g, b);
+}
+
+static void build_chunk(int cx, int cz)
+{
+    Chunk *c = &chunks[cx][cz];
+    uint32_t *p = &scratch[1];
+    int quads = 0;
+    int max_y = 0;
 
     *p++ = FIFO_COMMAND_PACK(FIFO_BEGIN, FIFO_NOP, FIFO_NOP, FIFO_NOP);
     *p++ = GL_QUADS;
 
-    quad_count = 0;
+    int x0 = cx * CHUNK_SIZE, z0 = cz * CHUNK_SIZE;
 
-    for (int x = 0; x < WORLD_W; x++)
+    for (int lx = 0; lx < CHUNK_SIZE; lx++)
     {
-        for (int y = 0; y < WORLD_H; y++)
+        for (int lz = 0; lz < CHUNK_SIZE; lz++)
         {
-            for (int z = 0; z < WORLD_D; z++)
+            int x = x0 + lx, z = z0 + lz;
+
+            for (int y = 0; y < WORLD_H; y++)
+            {
+                if (blocks[x][y][z] != BLOCK_AIR && y + 1 > max_y)
+                    max_y = y + 1;
+            }
+
+            // Faces du dessus : une par bloc, avec un leger damier pour
+            // distinguer les blocs entre eux.
+            for (int y = 0; y < WORLD_H; y++)
             {
                 BlockType t = blocks[x][y][z];
                 if (t == BLOCK_AIR)
                     continue;
+                if (!face_visible(t, World_GetBlock(x, y + 1, z)))
+                    continue;
+                if (quads >= MAX_CHUNK_QUADS)
+                    goto done;
 
-                for (int f = 0; f < FACE_COUNT; f++)
+                int16_t v[4][3];
+                for (int i = 0; i < 4; i++)
                 {
-                    BlockType n = World_GetBlock(x + face_dir[f][0],
-                                                 y + face_dir[f][1],
-                                                 z + face_dir[f][2]);
-                    if (!face_visible(t, n))
-                        continue;
+                    v[i][0] = (lx + face_verts[FACE_TOP][i][0]) * BLOCK_SIZE;
+                    v[i][1] = (y + 1) * BLOCK_SIZE;
+                    v[i][2] = (lz + face_verts[FACE_TOP][i][2]) * BLOCK_SIZE;
+                    // L'eau est un peu plus basse que les autres blocs
+                    if (t == BLOCK_WATER)
+                        v[i][1] -= BLOCK_SIZE / 8;
+                }
+                p = emit_quad(p, face_color(t, FACE_TOP, (x + z) & 1), v);
+                quads++;
+            }
 
-                    if (quad_count >= MAX_QUADS)
+            // Faces laterales : les blocs identiques empiles sont fusionnes.
+            for (int f = FACE_PX; f < FACE_COUNT; f++)
+            {
+                int y = 0;
+                while (y < WORLD_H)
+                {
+                    BlockType t = blocks[x][y][z];
+                    if (t == BLOCK_AIR
+                        || !face_visible(t, World_GetBlock(x + face_dir[f][0], y,
+                                                           z + face_dir[f][2])))
+                    {
+                        y++;
+                        continue;
+                    }
+
+                    int y_start = y;
+                    while (y < WORLD_H && blocks[x][y][z] == t
+                           && face_visible(t, World_GetBlock(x + face_dir[f][0], y,
+                                                             z + face_dir[f][2])))
+                        y++;
+
+                    if (quads >= MAX_CHUNK_QUADS)
                         goto done;
 
-                    // Couleur : base * lumiere de la face, avec un leger
-                    // damier pour distinguer les blocs entre eux.
-                    int light = face_light[f];
-                    int checker = ((x + y + z) & 1) ? 1 : 0;
-                    int r = clamp31((block_rgb[t][0] * light) / 16 - checker);
-                    int g = clamp31((block_rgb[t][1] * light) / 16 - checker);
-                    int b = clamp31((block_rgb[t][2] * light) / 16 - checker);
-
-                    int16_t vx[4], vy[4], vz[4];
-                    for (int v = 0; v < 4; v++)
+                    int16_t v[4][3];
+                    for (int i = 0; i < 4; i++)
                     {
-                        vx[v] = (x + face_verts[f][v][0] - WORLD_W / 2) * BLOCK_SIZE;
-                        vy[v] = (y + face_verts[f][v][1]) * BLOCK_SIZE;
-                        vz[v] = (z + face_verts[f][v][2] - WORLD_D / 2) * BLOCK_SIZE;
+                        v[i][0] = (lx + face_verts[f][i][0]) * BLOCK_SIZE;
+                        v[i][1] = (face_verts[f][i][1] ? y : y_start) * BLOCK_SIZE;
+                        v[i][2] = (lz + face_verts[f][i][2]) * BLOCK_SIZE;
                     }
-
-                    // L'eau est un peu plus basse que les autres blocs
-                    if (t == BLOCK_WATER && f == FACE_TOP)
-                    {
-                        for (int v = 0; v < 4; v++)
-                            vy[v] -= BLOCK_SIZE / 8;
-                    }
-
-                    *p++ = FIFO_COMMAND_PACK(FIFO_COLOR, FIFO_VERTEX16,
-                                             FIFO_VERTEX16, FIFO_VERTEX16);
-                    *p++ = RGB15(r, g, b);
-                    for (int v = 0; v < 3; v++)
-                    {
-                        *p++ = VERTEX_PACK(vx[v], vy[v]);
-                        *p++ = (uint16_t)vz[v];
-                    }
-                    *p++ = FIFO_COMMAND_PACK(FIFO_VERTEX16, FIFO_NOP,
-                                             FIFO_NOP, FIFO_NOP);
-                    *p++ = VERTEX_PACK(vx[3], vy[3]);
-                    *p++ = (uint16_t)vz[3];
-
-                    quad_count++;
+                    p = emit_quad(p, face_color(t, f, 0), v);
+                    quads++;
                 }
             }
         }
@@ -389,18 +514,142 @@ void World_BuildMesh(void)
 
 done:
     *p++ = FIFO_COMMAND_PACK(FIFO_END, FIFO_NOP, FIFO_NOP, FIFO_NOP);
+    scratch[0] = p - &scratch[1];
 
-    display_list[0] = (p - &display_list[1]);
+    free(c->list);
+    c->list = NULL;
+    c->quads = quads;
+    c->max_y = max_y;
+    c->dirty = false;
+
+    if (quads > 0)
+    {
+        size_t bytes = (scratch[0] + 1) * sizeof(uint32_t);
+        c->list = malloc(bytes);
+        if (c->list != NULL)
+            memcpy(c->list, scratch, bytes);
+        else
+            c->quads = 0;
+    }
 }
 
-void World_Draw(void)
+void World_Update(void)
 {
+    for (int cx = 0; cx < CHUNKS_X; cx++)
+        for (int cz = 0; cz < CHUNKS_Z; cz++)
+            if (chunks[cx][cz].dirty)
+                build_chunk(cx, cz);
+}
+
+// ---------------------------------------------------------------------------
+// Affichage
+// ---------------------------------------------------------------------------
+
+// Le chunk (boite min..max, en blocs) est-il dans le champ de la camera ?
+// On teste les 8 coins contre les 5 plans du champ de vision : si tous les
+// coins sont du mauvais cote d'un meme plan, le chunk est invisible.
+static bool box_visible(const ViewInfo *v, const float mn[3], const float mx[3])
+{
+    int out_left = 0, out_right = 0, out_bottom = 0, out_top = 0, out_near = 0;
+
+    for (int i = 0; i < 8; i++)
+    {
+        float c[3] = {
+            (i & 1) ? mx[0] : mn[0],
+            (i & 2) ? mx[1] : mn[1],
+            (i & 4) ? mx[2] : mn[2],
+        };
+        float d[3] = { c[0] - v->eye[0], c[1] - v->eye[1], c[2] - v->eye[2] };
+        float z = d[0] * v->fwd[0] + d[1] * v->fwd[1] + d[2] * v->fwd[2];
+        float x = d[0] * v->right[0] + d[1] * v->right[1] + d[2] * v->right[2];
+        float y = d[0] * v->up[0] + d[1] * v->up[1] + d[2] * v->up[2];
+
+        if (z < 0.2f)
+            out_near++;
+        if (x < -z * v->tan_x)
+            out_left++;
+        if (x > z * v->tan_x)
+            out_right++;
+        if (y < -z * v->tan_y)
+            out_bottom++;
+        if (y > z * v->tan_y)
+            out_top++;
+    }
+
+    return !(out_near == 8 || out_left == 8 || out_right == 8
+             || out_bottom == 8 || out_top == 8);
+}
+
+// Budget de quads pour le terrain (1536 au maximum pour tout l'ecran, on
+// garde une marge pour les villageois et l'interface).
+#define QUAD_BUDGET 1380
+
+void World_Draw(const ViewInfo *view)
+{
+    // Liste des chunks visibles, triee du plus proche au plus lointain
+    static int order[CHUNKS_X * CHUNKS_Z];
+    static float dist[CHUNKS_X * CHUNKS_Z];
+    int count = 0;
+
+    for (int cx = 0; cx < CHUNKS_X; cx++)
+    {
+        for (int cz = 0; cz < CHUNKS_Z; cz++)
+        {
+            Chunk *c = &chunks[cx][cz];
+            if (c->list == NULL)
+                continue;
+
+            float mn[3] = { cx * CHUNK_SIZE, 0, cz * CHUNK_SIZE };
+            float mx[3] = { mn[0] + CHUNK_SIZE, c->max_y, mn[2] + CHUNK_SIZE };
+            if (!box_visible(view, mn, mx))
+                continue;
+
+            float dx = mn[0] + CHUNK_SIZE / 2 - view->focus[0];
+            float dz = mn[2] + CHUNK_SIZE / 2 - view->focus[2];
+            float d = dx * dx + dz * dz;
+
+            // Tri par insertion (64 chunks au maximum)
+            int i = count++;
+            while (i > 0 && dist[i - 1] > d)
+            {
+                order[i] = order[i - 1];
+                dist[i] = dist[i - 1];
+                i--;
+            }
+            order[i] = cx * CHUNKS_Z + cz;
+            dist[i] = d;
+        }
+    }
+
     // Pas de lumiere materielle : la couleur de chaque face est deja calculee.
     NE_PolyFormat(31, 0, 0, NE_CULL_BACK, 0);
-    NE_DisplayListDrawDefault(display_list);
+
+    drawn_quads = 0;
+    drawn_chunks = 0;
+    for (int i = 0; i < count; i++)
+    {
+        int cx = order[i] / CHUNKS_Z, cz = order[i] % CHUNKS_Z;
+        Chunk *c = &chunks[cx][cz];
+        if (drawn_quads + c->quads > QUAD_BUDGET)
+            continue; // trop loin pour le budget : on essaie les suivants
+
+        glPushMatrix();
+        glTranslatef32(BLOCKS_TO_F32(cx * CHUNK_SIZE), 0,
+                       BLOCKS_TO_F32(cz * CHUNK_SIZE));
+        NE_DisplayListDrawDefault(c->list);
+        glPopMatrix(1);
+
+        drawn_quads += c->quads;
+        drawn_chunks++;
+    }
 }
 
-int World_GetQuadCount(void)
+int World_GetDrawnQuads(void)
 {
-    return quad_count;
+    return drawn_quads;
+}
+
+int World_GetDrawnChunks(void)
+{
+    return drawn_chunks;
 }

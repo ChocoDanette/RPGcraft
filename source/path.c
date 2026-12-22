@@ -1,7 +1,10 @@
-// RPGcraft - recherche de chemin (A*)
+// RPGcraft - recherche de chemin
 //
-// Le monde est petit (16 x 16 colonnes), donc une version simple suffit :
-// la liste ouverte est parcourue en entier pour trouver le meilleur noeud.
+// Tous les pas coutent pareil (un bloc), donc un parcours en largeur
+// (BFS) donne directement les chemins les plus courts. Il explore les cases
+// par distance croissante depuis le villageois, ce qui permet aussi de
+// chercher "la case de travail la plus proche" en une seule passe.
+// Sur une carte de 64 x 64 = 4096 cases, c'est tres rapide.
 
 #include <stdint.h>
 #include <stdlib.h>
@@ -10,6 +13,11 @@
 #include "world.h"
 
 #define NODES (WORLD_W * WORLD_D)
+
+static int node(int x, int z)
+{
+    return x * WORLD_D + z;
+}
 
 bool Path_Walkable(int bx, int bz)
 {
@@ -34,95 +42,125 @@ bool Path_CanStep(int ax, int az, int bx, int bz)
     return dh >= -1 && dh <= 1;
 }
 
-static int heuristic(int x, int z, int tx, int tz)
+bool Path_CanReach(int x, int z, int bx, int by, int bz)
 {
-    return abs(x - tx) + abs(z - tz);
+    // Colonne voisine (pas en diagonale)
+    if (abs(x - bx) + abs(z - bz) != 1)
+        return false;
+    if (by < 0)
+        return true;
+    // Le villageois a les pieds a la hauteur h : il atteint du bloc sous
+    // ses pieds (h - 3) jusqu'au-dessus de sa tete (h + 2).
+    int h = World_GetHeight(x, z);
+    return by >= h - 3 && by <= h + 2;
 }
 
-bool Path_Find(int sx, int sz, int tx, int tz, Path *out)
+typedef bool (*GoalFn)(int x, int z, const int *args);
+
+// Parcours en largeur depuis (sx, sz). S'arrete sur la premiere case qui
+// satisfait "goal". Sinon, si "closest" est vrai, renvoie la case la plus
+// proche (distance de Manhattan) de (args[0], args[2]).
+static bool bfs(int sx, int sz, GoalFn goal, const int *args, bool closest,
+                Path *out)
 {
-    static int16_t g[NODES];      // cout depuis le depart
     static int16_t parent[NODES];
-    static uint8_t state[NODES];  // 0 = jamais vu, 1 = ouvert, 2 = ferme
+    static int16_t dist[NODES];
+    static int16_t queue[NODES];
 
     static const int dirs[4][2] = { {1, 0}, {-1, 0}, {0, 1}, {0, -1} };
 
     out->len = 0;
 
     for (int i = 0; i < NODES; i++)
-        state[i] = 0;
+        dist[i] = -1;
 
-    int start = sx * WORLD_D + sz;
-    g[start] = 0;
+    int start = node(sx, sz);
+    dist[start] = 0;
     parent[start] = -1;
-    state[start] = 1;
 
-    // Meilleur noeud atteint (le plus proche de la cible), au cas ou la
-    // cible serait inaccessible.
+    int head = 0, tail = 0;
+    queue[tail++] = start;
+
+    int found = -1;
     int best = start;
-    int best_h = heuristic(sx, sz, tx, tz);
+    int best_h = abs(sx - args[0]) + abs(sz - args[2]);
 
-    while (1)
+    while (head < tail)
     {
-        // Noeud ouvert avec le plus petit f = g + h
-        int cur = -1, cur_f = 0x7FFF;
-        for (int i = 0; i < NODES; i++)
-        {
-            if (state[i] != 1)
-                continue;
-            int f = g[i] + heuristic(i / WORLD_D, i % WORLD_D, tx, tz);
-            if (f < cur_f)
-            {
-                cur_f = f;
-                cur = i;
-            }
-        }
-        if (cur < 0)
-            break; // plus rien a explorer
-
+        int cur = queue[head++];
         int cx = cur / WORLD_D, cz = cur % WORLD_D;
-        state[cur] = 2;
 
-        int h = heuristic(cx, cz, tx, tz);
-        if (h < best_h || (h == best_h && g[cur] < g[best]))
+        if (goal(cx, cz, args))
         {
-            best = cur;
-            best_h = h;
+            found = cur;
+            break;
         }
-        if (h == 0)
-            break; // arrive
+
+        int h = abs(cx - args[0]) + abs(cz - args[2]);
+        if (h < best_h)
+        {
+            best_h = h;
+            best = cur;
+        }
+
+        if (dist[cur] >= PATH_MAX_STEPS)
+            continue;
 
         for (int d = 0; d < 4; d++)
         {
             int nx = cx + dirs[d][0], nz = cz + dirs[d][1];
+            if (nx < 0 || nx >= WORLD_W || nz < 0 || nz >= WORLD_D)
+                continue;
+            int n = node(nx, nz);
+            if (dist[n] >= 0)
+                continue;
             if (!Path_CanStep(cx, cz, nx, nz))
                 continue;
-            int n = nx * WORLD_D + nz;
-            if (state[n] == 2)
-                continue;
-            int ng = g[cur] + 1;
-            if (state[n] == 0 || ng < g[n])
-            {
-                g[n] = ng;
-                parent[n] = cur;
-                state[n] = 1;
-            }
+            dist[n] = dist[cur] + 1;
+            parent[n] = cur;
+            queue[tail++] = n;
         }
     }
 
-    if (best == start)
-        return false;
+    if (found < 0)
+    {
+        if (!closest || best == start)
+            return false;
+        found = best;
+    }
 
     // Remonter le chemin depuis la fin
-    int len = g[best];
-    if (len > PATH_MAX_STEPS)
-        return false;
+    int len = dist[found];
     out->len = len;
-    for (int n = best, i = len - 1; i >= 0; i--)
+    for (int n = found, i = len - 1; i >= 0; i--)
     {
         out->x[i] = n / WORLD_D;
         out->z[i] = n % WORLD_D;
         n = parent[n];
     }
     return true;
+}
+
+static bool goal_reach_column(int x, int z, const int *args)
+{
+    return x == args[0] && z == args[2];
+}
+
+static bool goal_work_spot(int x, int z, const int *args)
+{
+    return Path_CanReach(x, z, args[0], args[1], args[2]);
+}
+
+bool Path_FindTo(int sx, int sz, int tx, int tz, Path *out)
+{
+    int args[3] = { tx, 0, tz };
+    if (!bfs(sx, sz, goal_reach_column, args, true, out))
+        return false;
+    return out->len > 0;
+}
+
+bool Path_FindWorkSpot(int sx, int sz, int bx, int by, int bz, Path *out)
+{
+    int args[3] = { bx, by, bz };
+    return bfs(sx, sz, goal_work_spot, args, false, out);
 }

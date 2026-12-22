@@ -1,7 +1,7 @@
 // RPGcraft - point d'entree
 //
-// Ecran du bas (tactile) : monde 3D (Nitro Engine).
-// Ecran du haut          : texte (commandes et infos).
+// Ecran du bas (tactile) : monde 3D (Nitro Engine) + boutons de mode.
+// Ecran du haut          : texte (commandes, selection, ressources).
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,59 +13,139 @@
 #include "villager.h"
 #include "world.h"
 
+// Mode des ordres donnes au stylet
+typedef enum {
+    MODE_GO,   // aller (toucher un arbre = le couper)
+    MODE_MINE, // miner le bloc touche
+    MODE_COUNT
+} OrderMode;
+
+// Boutons de mode, en bas a gauche de l'ecran tactile
+#define BUTTON_W 36
+#define BUTTON_H 24
+#define BUTTON_Y (192 - BUTTON_H - 4)
+static int button_x(int mode)
+{
+    return 4 + mode * (BUTTON_W + 4);
+}
+
 typedef struct {
     OrbitCamera camera;
+    OrderMode mode;
 } Game;
-
-static const char *block_names[BLOCK_COUNT] = {
-    [BLOCK_AIR]    = "air",
-    [BLOCK_GRASS]  = "herbe",
-    [BLOCK_DIRT]   = "terre",
-    [BLOCK_STONE]  = "pierre",
-    [BLOCK_SAND]   = "sable",
-    [BLOCK_WATER]  = "eau",
-    [BLOCK_SNOW]   = "neige",
-    [BLOCK_WOOD]   = "bois",
-    [BLOCK_LEAVES] = "feuilles",
-};
 
 // Derniere ligne de message affichee sur l'ecran du haut
 static char message[64] = "";
+
+// ---------------------------------------------------------------------------
+// Dessin
+// ---------------------------------------------------------------------------
+
+static void draw_buttons(const Game *game)
+{
+    NE_2DViewInit();
+    // En vue 2D, plus z est petit, plus le quad est devant.
+
+    for (int m = 0; m < MODE_COUNT; m++)
+    {
+        int x = button_x(m), y = BUTTON_Y;
+        bool active = (game->mode == m);
+
+        // Cadre (blanc si actif)
+        NE_PolyFormat(31, 2, 0, NE_CULL_NONE, 0);
+        NE_2DDrawQuad(x, y, x + BUTTON_W, y + BUTTON_H, 4,
+                      active ? RGB15(31, 31, 31) : RGB15(4, 4, 6));
+
+        // Fond
+        uint16_t bg = (m == MODE_GO) ? RGB15(4, 10, 24) : RGB15(12, 12, 13);
+        if (!active)
+            bg = (m == MODE_GO) ? RGB15(3, 6, 14) : RGB15(7, 7, 8);
+        NE_2DDrawQuad(x + 2, y + 2, x + BUTTON_W - 2, y + BUTTON_H - 2, 3, bg);
+
+        // Pictogramme
+        uint16_t fg = active ? RGB15(31, 31, 31) : RGB15(20, 20, 20);
+        int cx = x + BUTTON_W / 2, cy = y + BUTTON_H / 2;
+        if (m == MODE_GO)
+        {
+            // Fleche vers la droite
+            NE_2DDrawQuad(cx - 10, cy - 2, cx + 2, cy + 2, 2, fg);
+            for (int i = 0; i < 5; i++)
+                NE_2DDrawQuad(cx + 2 + i * 2, cy - 6 + i, cx + 4 + i * 2,
+                              cy + 6 - i, 2, fg);
+        }
+        else
+        {
+            // Pioche : manche + tete
+            uint16_t wood = active ? RGB15(24, 15, 6) : RGB15(14, 9, 4);
+            NE_2DDrawQuad(cx - 1, cy - 5, cx + 2, cy + 9, 2, wood);
+            NE_2DDrawQuad(cx - 10, cy - 7, cx + 11, cy - 4, 1, fg);
+            NE_2DDrawQuad(cx - 12, cy - 5, cx - 9, cy - 1, 1, fg);
+            NE_2DDrawQuad(cx + 10, cy - 5, cx + 13, cy - 1, 1, fg);
+        }
+    }
+}
 
 static void draw_3d_scene(void *arg)
 {
     Game *game = arg;
 
+    ViewInfo view;
+    Camera_GetView(&game->camera, &view);
+
     Camera_Use(&game->camera);
-    World_Draw();
+    World_Draw(&view);
     Villagers_Draw();
+
+    draw_buttons(game);
 }
 
-static void new_world(uint32_t seed)
+static void new_world(Game *game, uint32_t seed)
 {
     srand(seed);
     World_Generate(seed);
-    Villagers_Spawn();
+    Camera_Reset(&game->camera);
+    Villagers_Spawn(WORLD_W / 2, WORLD_D / 2);
 }
 
 static void print_help(void)
 {
     printf("\x1b[2J");
-    printf("========= RPGcraft =========\n\n");
-    printf("Stylet sur un villageois :\n");
-    printf("  le selectionner\n");
-    printf("Stylet sur le terrain :\n");
-    printf("  l'envoyer a cet endroit\n\n");
-    printf("Croix    : deplacer la vue\n");
-    printf("L / R    : tourner\n");
-    printf("X / B    : incliner\n");
-    printf("A / Y    : zoom + / -\n");
-    printf("SELECT   : recentrer camera\n");
-    printf("START    : nouveau monde\n");
+    printf("========= RPGcraft =========\n");
+    printf("Stylet: villageois=choisir\n");
+    printf("  terrain=ordre (bouton mode)\n");
+    printf("  fleche: aller / couper arbre\n");
+    printf("  pioche: miner le bloc\n");
+    printf("Croix:vue  L/R:tourner\n");
+    printf("X/B:incliner  A/Y:zoom\n");
+    printf("SELECT:camera  START:monde\n");
+}
+
+// ---------------------------------------------------------------------------
+// Stylet
+// ---------------------------------------------------------------------------
+
+static bool handle_buttons(Game *game, int px, int py)
+{
+    for (int m = 0; m < MODE_COUNT; m++)
+    {
+        int x = button_x(m);
+        if (px >= x && px < x + BUTTON_W && py >= BUTTON_Y
+            && py < BUTTON_Y + BUTTON_H)
+        {
+            game->mode = m;
+            snprintf(message, sizeof(message), "Mode : %s",
+                     m == MODE_GO ? "aller / couper" : "miner");
+            return true;
+        }
+    }
+    return false;
 }
 
 static void handle_touch(Game *game, int px, int py)
 {
+    if (handle_buttons(game, px, py))
+        return;
+
     Ray ray;
     Camera_GetRay(&game->camera, px, py, &ray);
 
@@ -87,7 +167,7 @@ static void handle_touch(Game *game, int px, int py)
         else
         {
             Villagers_Select(v);
-            snprintf(message, sizeof(message), "Villageois %d selectionne", v + 1);
+            snprintf(message, sizeof(message), "Villageois %d choisi", v + 1);
         }
         return;
     }
@@ -98,18 +178,77 @@ static void handle_touch(Game *game, int px, int py)
         return;
     }
 
+    BlockType block = World_GetBlock(bx, by, bz);
     int sel = Villagers_GetSelected();
     if (sel < 0)
     {
         snprintf(message, sizeof(message), "Bloc : %s (%d,%d,%d)",
-                 block_names[World_GetBlock(bx, by, bz)], bx, by, bz);
+                 World_BlockName(block), bx, by, bz);
         return;
     }
 
-    if (Villagers_MoveTo(sel, bx, bz))
-        snprintf(message, sizeof(message), "Villageois %d : en route", sel + 1);
+    bool ok;
+    const char *what;
+    if (block == BLOCK_WOOD || block == BLOCK_LEAVES)
+    {
+        ok = Villagers_Chop(sel, bx, by, bz);
+        what = "va couper l'arbre";
+    }
+    else if (game->mode == MODE_MINE)
+    {
+        ok = Villagers_Mine(sel, bx, by, bz);
+        what = "va miner";
+    }
     else
-        snprintf(message, sizeof(message), "Pas de chemin !");
+    {
+        ok = Villagers_MoveTo(sel, bx, bz);
+        what = "en route";
+    }
+
+    if (ok)
+        snprintf(message, sizeof(message), "Villageois %d %s", sel + 1, what);
+    else
+        snprintf(message, sizeof(message), "Impossible d'y aller !");
+}
+
+// ---------------------------------------------------------------------------
+// Boucle principale
+// ---------------------------------------------------------------------------
+
+static void print_status(uint32_t seed)
+{
+    int sel = Villagers_GetSelected();
+
+    printf("\x1b[9;0H%-32.32s", message);
+    if (sel >= 0)
+    {
+        int progress;
+        const char *status = Villagers_GetStatus(sel, &progress);
+        char line[40];
+        if (progress >= 0)
+            snprintf(line, sizeof(line), "Choisi: n.%d, %s %d%%", sel + 1,
+                     status, progress);
+        else
+            snprintf(line, sizeof(line), "Choisi: n.%d, %s", sel + 1, status);
+        printf("%-32.32s", line);
+    }
+    else
+    {
+        printf("%-32.32s", "Choisi: aucun");
+    }
+
+    printf("\x1b[12;0H--------- Ressources ---------");
+    printf("\x1b[13;0HBois   %-4d  Terre  %-4d       ", Villagers_GetStock(BLOCK_WOOD),
+           Villagers_GetStock(BLOCK_DIRT));
+    printf("\x1b[14;0HPierre %-4d  Sable  %-4d       ",
+           Villagers_GetStock(BLOCK_STONE), Villagers_GetStock(BLOCK_SAND));
+    printf("\x1b[15;0HNeige  %-4d                    ",
+           Villagers_GetStock(BLOCK_SNOW));
+
+    printf("\x1b[20;0HGraine : %-10lu", (unsigned long)seed);
+    printf("\x1b[21;0HMonde %dx%d, chunks %-2d/%d  ", WORLD_W, WORLD_D,
+           World_GetDrawnChunks(), CHUNKS_X * CHUNKS_Z);
+    printf("\x1b[22;0HFaces dessinees : %-5d     ", World_GetDrawnQuads());
 }
 
 int main(int argc, char *argv[])
@@ -136,9 +275,10 @@ int main(int argc, char *argv[])
     NE_AntialiasEnable(true);
 
     Camera_Init(&game.camera);
+    game.mode = MODE_GO;
 
     uint32_t seed = 2026;
-    new_world(seed);
+    new_world(&game, seed);
 
     print_help();
 
@@ -156,7 +296,7 @@ int main(int argc, char *argv[])
         if (down & KEY_START)
         {
             seed = seed * 1103515245u + 12345u + frame;
-            new_world(seed);
+            new_world(&game, seed);
             snprintf(message, sizeof(message), "Nouveau monde");
         }
         if (down & KEY_SELECT)
@@ -171,18 +311,11 @@ int main(int argc, char *argv[])
 
         Camera_Update(&game.camera, held);
         Villagers_Update();
+        World_Update(); // reconstruit les chunks modifies
 
         NE_ProcessArg(draw_3d_scene, &game);
 
-        int sel = Villagers_GetSelected();
-        printf("\x1b[15;0H%-32.32s", message);
-        if (sel >= 0)
-            printf("Choisi : villageois %d (%s)    \n", sel + 1,
-                   Villagers_GetStatus(sel));
-        else
-            printf("Choisi : aucun                   \n");
-        printf("\x1b[19;0HGraine : %-10lu\n", (unsigned long)seed);
-        printf("Faces  : %-5d / 2048\n", World_GetQuadCount());
+        print_status(seed);
     }
 
     return 0;

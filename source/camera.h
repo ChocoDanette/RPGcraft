@@ -24,6 +24,9 @@ void Camera_Update(OrbitCamera *cam, uint32_t keys_held);
 // Rayon qui passe par le pixel (px, py) de l'ecran 3D (256 x 192).
 void Camera_GetRay(const OrbitCamera *cam, int px, int py, Ray *ray);
 
+// Ce que voit la camera (pour n'afficher que les chunks visibles).
+void Camera_GetView(const OrbitCamera *cam, ViewInfo *view);
+
 // Active la camera pour le dessin 3D.
 void Camera_Use(OrbitCamera *cam);
 
