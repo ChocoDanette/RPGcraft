@@ -6,6 +6,8 @@
 // touchent de l'air), ce qui reste bien en dessous de la limite materielle
 // de 2048 polygones par image.
 
+#include <math.h>
+
 #include <nds.h>
 #include <NEMain.h>
 
@@ -183,6 +185,72 @@ int World_GetHeight(int x, int z)
             return y + 1;
     }
     return 0;
+}
+
+// ---------------------------------------------------------------------------
+// Lancer de rayon (pour viser un bloc au stylet)
+// ---------------------------------------------------------------------------
+
+bool World_Raycast(const Ray *ray, int *bx, int *by, int *bz, float *t_out)
+{
+    // Algorithme "DDA" d'Amanatides & Woo : on avance de case en case le long
+    // du rayon en franchissant a chaque fois la frontiere la plus proche.
+    int pos[3], step[3];
+    float t_max[3], t_delta[3];
+
+    for (int i = 0; i < 3; i++)
+    {
+        float o = ray->o[i], d = ray->d[i];
+        pos[i] = (int)floorf(o);
+        if (d > 0.0f)
+        {
+            step[i] = 1;
+            t_delta[i] = 1.0f / d;
+            t_max[i] = (pos[i] + 1 - o) / d;
+        }
+        else if (d < 0.0f)
+        {
+            step[i] = -1;
+            t_delta[i] = -1.0f / d;
+            t_max[i] = (o - pos[i]) / -d;
+        }
+        else
+        {
+            step[i] = 0;
+            t_delta[i] = 1e30f;
+            t_max[i] = 1e30f;
+        }
+    }
+
+    float t = 0.0f;
+    for (int iter = 0; iter < 256; iter++)
+    {
+        BlockType b = World_GetBlock(pos[0], pos[1], pos[2]);
+        if (b != BLOCK_AIR)
+        {
+            *bx = pos[0];
+            *by = pos[1];
+            *bz = pos[2];
+            *t_out = t;
+            return true;
+        }
+
+        // Sous le monde, ou trop loin : abandon
+        if (pos[1] < 0 && step[1] <= 0)
+            return false;
+
+        int axis = 0;
+        if (t_max[1] < t_max[axis])
+            axis = 1;
+        if (t_max[2] < t_max[axis])
+            axis = 2;
+
+        t = t_max[axis];
+        pos[axis] += step[axis];
+        t_max[axis] += t_delta[axis];
+    }
+
+    return false;
 }
 
 // ---------------------------------------------------------------------------

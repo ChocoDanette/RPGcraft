@@ -102,7 +102,7 @@ void Camera_Update(OrbitCamera *cam, uint32_t keys)
     cam->target_y += (ground - cam->target_y) / 8;
 }
 
-void Camera_Use(OrbitCamera *cam)
+static void eye_position(const OrbitCamera *cam, int32_t eye[3])
 {
     int32_t sy = sinLerp((s16)cam->yaw);
     int32_t cy = cosLerp((s16)cam->yaw);
@@ -110,12 +110,49 @@ void Camera_Use(OrbitCamera *cam)
     int32_t cp = cosLerp((s16)cam->pitch);
 
     int32_t horiz = mulf32(cam->distance, cp);
-    int32_t eye_x = cam->target_x + mulf32(horiz, sy);
-    int32_t eye_y = cam->target_y + mulf32(cam->distance, sp);
-    int32_t eye_z = cam->target_z + mulf32(horiz, cy);
+    eye[0] = cam->target_x + mulf32(horiz, sy);
+    eye[1] = cam->target_y + mulf32(cam->distance, sp);
+    eye[2] = cam->target_z + mulf32(horiz, cy);
+}
+
+// Nitro Engine utilise par defaut un champ de vision vertical de 70 degres :
+// tan(35 deg) = 0.7002. L'ecran fait 256 x 192 pixels.
+#define TAN_HALF_FOV 0.7002f
+#define ASPECT       (256.0f / 192.0f)
+
+void Camera_GetRay(const OrbitCamera *cam, int px, int py, Ray *ray)
+{
+    float sy = sinLerp((s16)cam->yaw) / 4096.0f;
+    float cy = cosLerp((s16)cam->yaw) / 4096.0f;
+    float sp = sinLerp((s16)cam->pitch) / 4096.0f;
+    float cp = cosLerp((s16)cam->pitch) / 4096.0f;
+
+    // Repere de la camera : avant, droite, haut
+    float fwd[3]   = { -cp * sy, -sp, -cp * cy };
+    float right[3] = { cy, 0.0f, -sy };
+    float up[3]    = { -sp * sy, cp, -sp * cy };
+
+    float nx = ((px + 0.5f) / 128.0f - 1.0f) * TAN_HALF_FOV * ASPECT;
+    float ny = (1.0f - (py + 0.5f) / 96.0f) * TAN_HALF_FOV;
+
+    int32_t eye[3];
+    eye_position(cam, eye);
+
+    // f32 (1 unite = 4096) -> blocs (1 bloc = 0.5 unite = 2048)
+    ray->o[0] = eye[0] / 2048.0f + WORLD_W / 2;
+    ray->o[1] = eye[1] / 2048.0f;
+    ray->o[2] = eye[2] / 2048.0f + WORLD_D / 2;
+    for (int i = 0; i < 3; i++)
+        ray->d[i] = fwd[i] + nx * right[i] + ny * up[i];
+}
+
+void Camera_Use(OrbitCamera *cam)
+{
+    int32_t eye[3];
+    eye_position(cam, eye);
 
     NE_CameraSetI(cam->ne_cam,
-                  eye_x, eye_y, eye_z,
+                  eye[0], eye[1], eye[2],
                   cam->target_x, cam->target_y, cam->target_z,
                   0, inttof32(1), 0);
     NE_CameraUse(cam->ne_cam);

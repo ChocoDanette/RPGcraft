@@ -5,6 +5,8 @@
 #include <stdint.h>
 #include <NEMain.h>
 
+#include "world.h"
+
 typedef struct {
     NE_Camera *ne_cam;
     int32_t target_x, target_y, target_z; // point regarde (f32, 20.12)
@@ -18,6 +20,9 @@ void Camera_Reset(OrbitCamera *cam);
 
 // Lit les touches maintenues et deplace la camera.
 void Camera_Update(OrbitCamera *cam, uint32_t keys_held);
+
+// Rayon qui passe par le pixel (px, py) de l'ecran 3D (256 x 192).
+void Camera_GetRay(const OrbitCamera *cam, int px, int py, Ray *ray);
 
 // Active la camera pour le dessin 3D.
 void Camera_Use(OrbitCamera *cam);

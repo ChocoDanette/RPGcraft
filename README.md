@@ -14,14 +14,19 @@ des villageois.
   accepte au plus 2048 polygones par image). Le terrain est envoyé au GPU sous
   forme de « display list », ce qui coûte très peu de processeur.
 - Caméra orbitale qu'on peut déplacer, tourner, incliner et zoomer.
-- 4 villageois qui se promènent au hasard (en attendant les ordres et la
-  recherche de chemin).
-- Écran du bas : commandes et infos de debug.
+- 4 villageois. On en sélectionne un en le touchant au stylet, puis on touche
+  le terrain pour l'y envoyer : il calcule son chemin (A*) en contournant
+  l'eau, les arbres et les marches de plus d'un bloc. Si l'endroit est
+  inaccessible, il va au plus près. Les autres se promènent au hasard.
+- La 3D est sur l'écran du bas (tactile) ; l'écran du haut affiche les
+  commandes, la sélection et des infos de debug.
 
 ## Commandes
 
 | Touche          | Action                          |
 |-----------------|---------------------------------|
+| Stylet sur un villageois | Le sélectionner (ou le libérer) |
+| Stylet sur le terrain    | Envoyer le villageois choisi    |
 | Croix           | Déplacer la vue                 |
 | L / R           | Tourner autour du point regardé |
 | X / B           | Incliner la caméra              |
@@ -76,8 +81,6 @@ jeu automatiquement. Pour récupérer le fichier :
      depuis le menu de la 3DS ;
    - choisis `rpgcraft.nds` dans le menu de la R4.
 
-Remarque : le compteur « Polygones » de l'écran du bas peut rester à 0 sur
-certains émulateurs (c'est le cas de DeSmuME) ; seul le compteur « Faces » est calculé par le jeu lui-même.
 
 ## Organisation du code
 
@@ -86,7 +89,8 @@ Makefile            compilation (BlocksDS + Nitro Engine)
 source/main.c       boucle principale, écran du bas, touches globales
 source/world.c      stockage des blocs, génération du terrain, maillage
 source/camera.c     caméra orbitale
-source/villager.c   villageois (promenade aléatoire pour l'instant)
+source/villager.c   villageois (sélection, ordres, déplacements)
+source/path.c       recherche de chemin A* sur la grille de colonnes
 ```
 
 Unités : un bloc mesure 0,5 unité 3D. La DS limite les coordonnées des sommets
@@ -95,7 +99,7 @@ l'origine (pour plus grand, il faudra découper le monde en morceaux).
 
 ## Prochaines étapes
 
-1. Sélectionner un bloc ou un villageois avec l'écran tactile.
-2. Donner des ordres (aller ici, couper un arbre, miner un bloc).
-3. Recherche de chemin (A*) sur la grille de blocs.
-4. Textures pour les blocs.
+1. Ordres de travail : couper un arbre, miner un bloc (le villageois va à
+   côté puis retire le bloc, et le maillage est reconstruit).
+2. Inventaire / ressources récoltées.
+3. Textures pour les blocs.
