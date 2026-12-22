@@ -1,0 +1,29 @@
+# Compile RPGcraft a chaque push / pull request et publie le .nds
+# dans l'onglet "Actions" (section "Artifacts" de chaque execution).
+name: Compilation du .nds
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    # Image officielle BlocksDS (meme version que sur le PC : 2.0.2),
+    # elle contient deja Nitro Engine 0.16.1.
+    container: skylyrac/blocksds:dev-v2.0.2
+    steps:
+      - name: Recuperer le code
+        uses: actions/checkout@v4
+
+      - name: Compiler
+        run: make
+
+      - name: Publier le .nds
+        uses: actions/upload-artifact@v4
+        with:
+          name: rpgcraft-${{ github.sha }}
+          path: rpgcraft.nds
+          if-no-files-found: error

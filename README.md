@@ -56,6 +56,16 @@ make
 On obtient le fichier `rpgcraft.nds`. Pour tout recompiler depuis zéro :
 `make clean` puis `make`.
 
+## Télécharger le .nds sans compiler
+
+À chaque modification de `main` (et à chaque pull request), GitHub compile le
+jeu automatiquement. Pour récupérer le fichier :
+
+1. va dans l'onglet **Actions** du dépôt ;
+2. clique sur la dernière exécution « Compilation du .nds » réussie (coche verte) ;
+3. en bas de la page, section **Artifacts**, télécharge `rpgcraft-…` ;
+4. c'est un `.zip` : extrais-le pour obtenir `rpgcraft.nds`.
+
 ## Tester
 
 1. **melonDS** : ouvre `rpgcraft.nds` avec *File > Open ROM*.
