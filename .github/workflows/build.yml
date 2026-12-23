@@ -51,10 +51,16 @@ jobs:
       GH_REPO: ${{ github.repository }}
       BRANCHE: ${{ github.ref_name }}
     steps:
+      - name: Recuperer les certificats de l'appli de mise a jour
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: updater/certs
+
       - name: Recuperer les .nds compiles
         uses: actions/download-artifact@v4
         with:
           name: rpgcraft-${{ github.sha }}
+          path: nds
 
       - name: Publier pour la console
         run: |
@@ -65,4 +71,15 @@ jobs:
               gh release create dernier-build --title "Dernier build" --notes "$notes"
           fi
           gh release upload dernier-build --clobber \
-              rpgcraft.nds updater/rpgcraft-maj.nds
+              nds/rpgcraft.nds nds/updater/rpgcraft-maj.nds
+
+      # Si GitHub change d'autorite de certification, l'appli refusera de
+      # telecharger : il faut alors completer updater/certs/racines.bin et
+      # recopier rpgcraft-maj.nds sur la carte.
+      - name: Verifier le telechargement avec les certificats de l'appli
+        run: |
+          mkdir vide
+          curl -fsSL --retry 5 --retry-all-errors \
+              --cacert updater/certs/racines.bin --capath vide -o recu.nds \
+              "https://github.com/$GH_REPO/releases/download/dernier-build/rpgcraft.nds"
+          cmp recu.nds nds/rpgcraft.nds
