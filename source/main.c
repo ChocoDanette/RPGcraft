@@ -17,8 +17,15 @@
 typedef enum {
     MODE_GO,   // aller (toucher un arbre = le couper)
     MODE_MINE, // miner le bloc touche
+    MODE_BUILD, // poser un bloc contre la face touchee
     MODE_COUNT
 } OrderMode;
+
+// Materiaux qu'on peut poser (toucher a nouveau le bouton pour changer)
+static const BlockType build_materials[] = {
+    BLOCK_PLANKS, BLOCK_STONE, BLOCK_DIRT, BLOCK_SAND,
+};
+#define NUM_MATERIALS (int)(sizeof(build_materials) / sizeof(build_materials[0]))
 
 // Boutons de mode, en bas a gauche de l'ecran tactile
 #define BUTTON_W 36
@@ -32,6 +39,7 @@ static int button_x(int mode)
 typedef struct {
     OrbitCamera camera;
     OrderMode mode;
+    int material; // indice dans build_materials
 } Game;
 
 // Derniere ligne de message affichee sur l'ecran du haut
@@ -57,9 +65,13 @@ static void draw_buttons(const Game *game)
                       active ? RGB15(31, 31, 31) : RGB15(4, 4, 6));
 
         // Fond
-        uint16_t bg = (m == MODE_GO) ? RGB15(4, 10, 24) : RGB15(12, 12, 13);
-        if (!active)
-            bg = (m == MODE_GO) ? RGB15(3, 6, 14) : RGB15(7, 7, 8);
+        static const uint16_t bg_on[MODE_COUNT] = {
+            RGB15(4, 10, 24), RGB15(12, 12, 13), RGB15(6, 18, 6),
+        };
+        static const uint16_t bg_off[MODE_COUNT] = {
+            RGB15(3, 6, 14), RGB15(7, 7, 8), RGB15(3, 10, 3),
+        };
+        uint16_t bg = active ? bg_on[m] : bg_off[m];
         NE_2DDrawQuad(x + 2, y + 2, x + BUTTON_W - 2, y + BUTTON_H - 2, 3, bg);
 
         // Pictogramme
@@ -72,6 +84,20 @@ static void draw_buttons(const Game *game)
             for (int i = 0; i < 5; i++)
                 NE_2DDrawQuad(cx + 2 + i * 2, cy - 6 + i, cx + 4 + i * 2,
                               cy + 6 - i, 2, fg);
+        }
+        else if (m == MODE_BUILD)
+        {
+            // Petit bloc de la couleur du materiau choisi
+            uint16_t c = World_BlockColor(build_materials[game->material]);
+            int r = c & 31, g = (c >> 5) & 31, b = (c >> 10) & 31;
+            uint16_t dark = RGB15(r * 2 / 3, g * 2 / 3, b * 2 / 3);
+            if (!active)
+            {
+                c = RGB15(r / 2, g / 2, b / 2);
+                dark = RGB15(r / 3, g / 3, b / 3);
+            }
+            NE_2DDrawQuad(cx - 8, cy - 8, cx + 8, cy - 3, 2, c);    // dessus
+            NE_2DDrawQuad(cx - 8, cy - 3, cx + 8, cy + 8, 2, dark); // face
         }
         else
         {
@@ -115,6 +141,8 @@ static void print_help(void)
     printf("  terrain=ordre (bouton mode)\n");
     printf("  fleche: aller / couper arbre\n");
     printf("  pioche: miner le bloc\n");
+    printf("  bloc: construire (retoucher\n");
+    printf("    le bouton = autre materiau)\n");
     printf("Croix:vue  L/R:tourner\n");
     printf("X/B:incliner  A/Y:zoom\n");
     printf("SELECT:camera  START:monde\n");
@@ -132,9 +160,18 @@ static bool handle_buttons(Game *game, int px, int py)
         if (px >= x && px < x + BUTTON_W && py >= BUTTON_Y
             && py < BUTTON_Y + BUTTON_H)
         {
+            // Toucher a nouveau "construire" change de materiau
+            if (m == MODE_BUILD && game->mode == MODE_BUILD)
+                game->material = (game->material + 1) % NUM_MATERIALS;
             game->mode = m;
-            snprintf(message, sizeof(message), "Mode : %s",
-                     m == MODE_GO ? "aller / couper" : "miner");
+
+            if (m == MODE_GO)
+                snprintf(message, sizeof(message), "Mode : aller / couper");
+            else if (m == MODE_MINE)
+                snprintf(message, sizeof(message), "Mode : miner");
+            else
+                snprintf(message, sizeof(message), "Mode : poser %s",
+                         World_BlockName(build_materials[game->material]));
             return true;
         }
     }
@@ -154,7 +191,8 @@ static void handle_touch(Game *game, int px, int py)
 
     int bx, by, bz;
     float t_block;
-    bool hit_block = World_Raycast(&ray, &bx, &by, &bz, &t_block);
+    int normal[3];
+    bool hit_block = World_Raycast(&ray, &bx, &by, &bz, &t_block, normal);
 
     // Le villageois est devant le bloc touche (ou il n'y a pas de bloc)
     if (v >= 0 && (!hit_block || t_villager <= t_block))
@@ -189,7 +227,40 @@ static void handle_touch(Game *game, int px, int py)
 
     bool ok;
     const char *what;
-    if (block == BLOCK_WOOD || block == BLOCK_LEAVES)
+    if (game->mode == MODE_BUILD)
+    {
+        BlockType material = build_materials[game->material];
+        BlockType res = Villagers_StockFor(material);
+        if (Villagers_GetStock(res) <= 0)
+        {
+            snprintf(message, sizeof(message), "Pas de %s en stock !",
+                     World_BlockName(res));
+            return;
+        }
+
+        // On construit contre la face touchee. Dans l'eau, le bloc remplace
+        // l'eau (pour faire des ponts).
+        int px = bx, py = by, pz = bz;
+        if (block != BLOCK_WATER)
+        {
+            if (normal[0] == 0 && normal[1] == 0 && normal[2] == 0)
+            {
+                snprintf(message, sizeof(message), "Impossible de construire ici !");
+                return;
+            }
+            px += normal[0];
+            py += normal[1];
+            pz += normal[2];
+        }
+        ok = Villagers_Build(sel, px, py, pz, material);
+        if (!ok)
+        {
+            snprintf(message, sizeof(message), "Impossible de construire ici !");
+            return;
+        }
+        what = "va construire";
+    }
+    else if (block == BLOCK_WOOD || block == BLOCK_LEAVES)
     {
         ok = Villagers_Chop(sel, bx, by, bz);
         what = "va couper l'arbre";
@@ -215,11 +286,11 @@ static void handle_touch(Game *game, int px, int py)
 // Boucle principale
 // ---------------------------------------------------------------------------
 
-static void print_status(uint32_t seed)
+static void print_status(const Game *game, uint32_t seed)
 {
     int sel = Villagers_GetSelected();
 
-    printf("\x1b[9;0H%-32.32s", message);
+    printf("\x1b[11;0H%-32.32s", message);
     if (sel >= 0)
     {
         int progress;
@@ -237,13 +308,20 @@ static void print_status(uint32_t seed)
         printf("%-32.32s", "Choisi: aucun");
     }
 
-    printf("\x1b[12;0H--------- Ressources ---------");
-    printf("\x1b[13;0HBois   %-4d  Terre  %-4d       ", Villagers_GetStock(BLOCK_WOOD),
+    printf("\x1b[13;0H--------- Ressources ---------");
+    printf("\x1b[14;0HBois   %-4d  Terre  %-4d       ", Villagers_GetStock(BLOCK_WOOD),
            Villagers_GetStock(BLOCK_DIRT));
-    printf("\x1b[14;0HPierre %-4d  Sable  %-4d       ",
+    printf("\x1b[15;0HPierre %-4d  Sable  %-4d       ",
            Villagers_GetStock(BLOCK_STONE), Villagers_GetStock(BLOCK_SAND));
-    printf("\x1b[15;0HNeige  %-4d                    ",
+    printf("\x1b[16;0HNeige  %-4d                    ",
            Villagers_GetStock(BLOCK_SNOW));
+    {
+        BlockType mat = build_materials[game->material];
+        char line[40];
+        snprintf(line, sizeof(line), "A poser : %s (%d)", World_BlockName(mat),
+                 Villagers_GetStock(Villagers_StockFor(mat)));
+        printf("\x1b[18;0H%-32.32s", line);
+    }
 
     printf("\x1b[20;0HGraine : %-10lu", (unsigned long)seed);
     printf("\x1b[21;0HMonde %dx%d, chunks %-2d/%d  ", WORLD_W, WORLD_D,
@@ -276,6 +354,7 @@ int main(int argc, char *argv[])
 
     Camera_Init(&game.camera);
     game.mode = MODE_GO;
+    game.material = 0;
 
     uint32_t seed = 2026;
     new_world(&game, seed);
@@ -315,7 +394,7 @@ int main(int argc, char *argv[])
 
         NE_ProcessArg(draw_3d_scene, &game);
 
-        print_status(seed);
+        print_status(&game, seed);
     }
 
     return 0;

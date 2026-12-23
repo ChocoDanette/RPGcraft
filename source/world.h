@@ -38,6 +38,7 @@ typedef enum {
     BLOCK_SNOW,
     BLOCK_WOOD,
     BLOCK_LEAVES,
+    BLOCK_PLANKS, // planches : le bois pose par les villageois
     BLOCK_COUNT
 } BlockType;
 
@@ -72,8 +73,10 @@ int World_GetHeight(int x, int z);
 
 // Cherche le premier bloc touche par le rayon (l'eau compte). Renvoie false
 // si le rayon ne touche rien. *t est la distance le long du rayon (en
-// multiples de d).
-bool World_Raycast(const Ray *ray, int *bx, int *by, int *bz, float *t);
+// multiples de d). normal (peut etre NULL) recoit la direction de la face
+// touchee : (0, 1, 0) pour le dessus, (1, 0, 0) pour le cote +X, etc.
+bool World_Raycast(const Ray *ray, int *bx, int *by, int *bz, float *t,
+                   int normal[3]);
 
 // Reconstruit les maillages des chunks modifies.
 void World_Update(void);
@@ -85,7 +88,8 @@ void World_Draw(const ViewInfo *view);
 int World_GetDrawnQuads(void);
 int World_GetDrawnChunks(void);
 
-// Nom d'un type de bloc, pour l'affichage
+// Nom et couleur (RGB15) d'un type de bloc, pour l'affichage
 const char *World_BlockName(BlockType type);
+uint16_t World_BlockColor(BlockType type);
 
 #endif // WORLD_H__

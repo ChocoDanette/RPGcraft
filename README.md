@@ -26,6 +26,11 @@ des villageois.
     travaille, et l'arbre disparaît (+ bois) ;
   - **miner un bloc** (bouton pioche) : il va à côté, travaille, et le bloc
     disparaît (+ la ressource). La pierre est plus longue à miner.
+  - **construire** (bouton bloc) : il pose un bloc contre la face touchée,
+    pris dans les ressources. Retoucher le bouton change de matériau :
+    planches (faites avec le bois), pierre, terre, sable. Poser un bloc dans
+    l'eau la remplace, pour faire des ponts. Les villageois peuvent marcher
+    sur les blocs posés et les remonter s'ils ne font qu'un bloc de haut.
 - Les ressources récoltées s'affichent sur l'écran du haut.
 - Les villageois qui n'ont pas d'ordre se promènent.
 
@@ -94,6 +99,7 @@ chunk est placé dans le monde par une translation.
 
 ## Prochaines étapes
 
-1. Construire : poser des blocs avec les ressources récoltées.
-2. File d'ordres (miner toute une zone, plusieurs villageois sur un chantier).
-3. Textures pour les blocs, brouillard au loin.
+1. File d'ordres (miner ou construire toute une zone, plusieurs villageois
+   sur un chantier).
+2. Textures pour les blocs, brouillard au loin.
+3. Sauvegarde du monde sur la carte SD.

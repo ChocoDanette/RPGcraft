@@ -5,7 +5,8 @@
 //   - aller quelque part : il calcule un chemin et le suit case par case ;
 //   - miner un bloc : il va a cote, travaille un moment, et le bloc disparait
 //     (il rejoint les ressources) ;
-//   - couper un arbre : il va a cote du tronc et abat tout l'arbre.
+//   - couper un arbre : il va a cote du tronc et abat tout l'arbre ;
+//   - construire : il va a cote et pose un bloc pris dans le stock.
 
 #include <stdlib.h>
 
@@ -26,6 +27,7 @@ typedef enum {
     JOB_NONE,
     JOB_MINE,
     JOB_CHOP,
+    JOB_BUILD,
 } JobType;
 
 typedef struct {
@@ -38,6 +40,7 @@ typedef struct {
     int path_pos;        // prochaine etape du chemin
     JobType job;         // travail a faire a l'arrivee
     int job_x, job_y, job_z;
+    BlockType job_material; // JOB_BUILD : bloc a poser
     int work_time, work_total;
     uint16_t shirt;      // couleur de la tunique
 } Villager;
@@ -113,7 +116,24 @@ static BlockType drop_of(BlockType t)
 {
     if (t == BLOCK_GRASS)
         return BLOCK_DIRT;
+    if (t == BLOCK_PLANKS)
+        return BLOCK_WOOD;
     return t;
+}
+
+BlockType Villagers_StockFor(BlockType material)
+{
+    return drop_of(material);
+}
+
+static bool cell_free_for_block(int x, int y, int z)
+{
+    BlockType t = World_GetBlock(x, y, z);
+    if (t != BLOCK_AIR && t != BLOCK_WATER)
+        return false;
+    if (x < 0 || x >= WORLD_W || y < 0 || y >= WORLD_H || z < 0 || z >= WORLD_D)
+        return false;
+    return !Villagers_Occupies(x, y, z);
 }
 
 static int mine_duration(BlockType t)
@@ -172,6 +192,15 @@ static void finish_job(Villager *v)
     {
         fell_tree(v->job_x, v->job_z);
     }
+    else if (v->job == JOB_BUILD)
+    {
+        BlockType res = Villagers_StockFor(v->job_material);
+        if (stock[res] > 0 && cell_free_for_block(v->job_x, v->job_y, v->job_z))
+        {
+            World_SetBlock(v->job_x, v->job_y, v->job_z, v->job_material);
+            stock[res]--;
+        }
+    }
     v->job = JOB_NONE;
 }
 
@@ -196,6 +225,14 @@ static bool job_still_valid(const Villager *v)
             return false;
         return Path_CanReach(v->bx, v->bz, v->job_x, -1, v->job_z);
     }
+    if (v->job == JOB_BUILD)
+    {
+        if (stock[Villagers_StockFor(v->job_material)] <= 0)
+            return false;
+        if (!cell_free_for_block(v->job_x, v->job_y, v->job_z))
+            return false;
+        return Path_CanReach(v->bx, v->bz, v->job_x, v->job_y, v->job_z);
+    }
     return false;
 }
 
@@ -208,6 +245,8 @@ static void start_job_or_idle(Villager *v)
         if (v->job == JOB_MINE)
             v->work_total = mine_duration(World_GetBlock(v->job_x, v->job_y,
                                                          v->job_z));
+        else if (v->job == JOB_BUILD)
+            v->work_total = 30;
         else
             v->work_total = 120;
         return;
@@ -277,7 +316,7 @@ void Villagers_Update(void)
             {
                 // Le terrain a change : on recalcule le chemin
                 bool ok;
-                if (v->job == JOB_MINE)
+                if (v->job == JOB_MINE || v->job == JOB_BUILD)
                     ok = Path_FindWorkSpot(v->bx, v->bz, v->job_x, v->job_y,
                                            v->job_z, &v->path);
                 else if (v->job == JOB_CHOP)
@@ -509,6 +548,49 @@ bool Villagers_Chop(int index, int bx, int by, int bz)
     return true;
 }
 
+bool Villagers_Occupies(int bx, int by, int bz)
+{
+    for (int i = 0; i < villager_count; i++)
+    {
+        const Villager *v = &villagers[i];
+        // Pendant un pas, il occupe la case de depart et celle d'arrivee
+        for (int k = 0; k < 2; k++)
+        {
+            int x = k ? v->to_bx : v->bx;
+            int z = k ? v->to_bz : v->bz;
+            if (x != bx || z != bz)
+                continue;
+            int h = World_GetHeight(x, z);
+            if (by == h || by == h + 1)
+                return true;
+        }
+    }
+    return false;
+}
+
+bool Villagers_Build(int index, int bx, int by, int bz, BlockType material)
+{
+    if (index < 0 || index >= villager_count)
+        return false;
+    if (stock[Villagers_StockFor(material)] <= 0)
+        return false;
+    if (!cell_free_for_block(bx, by, bz))
+        return false;
+
+    Villager *v = &villagers[index];
+    int sx, sz;
+    path_start(v, &sx, &sz);
+    if (!Path_FindWorkSpot(sx, sz, bx, by, bz, &v->path))
+        return false;
+    v->job = JOB_BUILD;
+    v->job_x = bx;
+    v->job_y = by;
+    v->job_z = bz;
+    v->job_material = material;
+    begin_walk(v);
+    return true;
+}
+
 const char *Villagers_GetStatus(int index, int *progress)
 {
     *progress = -1;
@@ -523,10 +605,16 @@ const char *Villagers_GetStatus(int index, int *progress)
                 return "va miner";
             if (v->job == JOB_CHOP)
                 return "va couper";
+            if (v->job == JOB_BUILD)
+                return "va construire";
             return "en route";
         case STATE_WORKING:
             *progress = (v->work_time * 100) / v->work_total;
-            return v->job == JOB_CHOP ? "coupe" : "mine";
+            if (v->job == JOB_CHOP)
+                return "coupe";
+            if (v->job == JOB_BUILD)
+                return "construit";
+            return "mine";
         default:
             return "attend";
     }
@@ -620,6 +708,11 @@ void Villagers_Draw(void)
         if (v->job == JOB_MINE)
         {
             draw_block_marker(v->job_x, v->job_y, v->job_z, RGB15(31, 31, 31));
+        }
+        else if (v->job == JOB_BUILD)
+        {
+            draw_block_marker(v->job_x, v->job_y, v->job_z,
+                              World_BlockColor(v->job_material));
         }
         else if (v->job == JOB_CHOP)
         {

@@ -29,6 +29,15 @@ int Villagers_GetSelected(void);
 bool Villagers_MoveTo(int index, int bx, int bz);
 bool Villagers_Mine(int index, int bx, int by, int bz);
 bool Villagers_Chop(int index, int bx, int by, int bz);
+// Poser un bloc de "material" en (bx, by, bz). Le bloc est pris dans le
+// stock (le bois du stock donne des planches).
+bool Villagers_Build(int index, int bx, int by, int bz, BlockType material);
+
+// Un villageois se trouve-t-il dans ce bloc (corps ou tete) ?
+bool Villagers_Occupies(int bx, int by, int bz);
+
+// Ressource du stock utilisee pour poser ce type de bloc
+BlockType Villagers_StockFor(BlockType material);
 
 // Texte decrivant ce que fait le villageois (pour l'ecran d'infos).
 // "progress" recoit l'avancement du travail en pourcents (ou -1).

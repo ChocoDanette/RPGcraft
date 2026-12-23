@@ -44,6 +44,7 @@ const char *World_BlockName(BlockType type)
         [BLOCK_SNOW]   = "neige",
         [BLOCK_WOOD]   = "bois",
         [BLOCK_LEAVES] = "feuilles",
+        [BLOCK_PLANKS] = "planches",
     };
     if (type >= BLOCK_COUNT)
         return "?";
@@ -277,7 +278,8 @@ int World_GetHeight(int x, int z)
 // Lancer de rayon (pour viser un bloc au stylet)
 // ---------------------------------------------------------------------------
 
-bool World_Raycast(const Ray *ray, int *bx, int *by, int *bz, float *t_out)
+bool World_Raycast(const Ray *ray, int *bx, int *by, int *bz, float *t_out,
+                   int normal[3])
 {
     // Algorithme "DDA" d'Amanatides & Woo : on avance de case en case le long
     // du rayon en franchissant a chaque fois la frontiere la plus proche.
@@ -309,6 +311,7 @@ bool World_Raycast(const Ray *ray, int *bx, int *by, int *bz, float *t_out)
     }
 
     float t = 0.0f;
+    int last_axis = -1; // axe de la derniere frontiere franchie
     for (int iter = 0; iter < 512; iter++)
     {
         BlockType b = World_GetBlock(pos[0], pos[1], pos[2]);
@@ -318,6 +321,13 @@ bool World_Raycast(const Ray *ray, int *bx, int *by, int *bz, float *t_out)
             *by = pos[1];
             *bz = pos[2];
             *t_out = t;
+            if (normal != NULL)
+            {
+                normal[0] = normal[1] = normal[2] = 0;
+                // On est entre dans le bloc par la face opposee au pas
+                if (last_axis >= 0)
+                    normal[last_axis] = -step[last_axis];
+            }
             return true;
         }
 
@@ -332,6 +342,7 @@ bool World_Raycast(const Ray *ray, int *bx, int *by, int *bz, float *t_out)
             axis = 2;
 
         t = t_max[axis];
+        last_axis = axis;
         pos[axis] += step[axis];
         t_max[axis] += t_delta[axis];
     }
@@ -354,7 +365,15 @@ static const uint8_t block_rgb[BLOCK_COUNT][3] = {
     [BLOCK_SNOW]   = { 29, 30, 31 },
     [BLOCK_WOOD]   = { 15,  9,  4 },
     [BLOCK_LEAVES] = {  5, 17,  5 },
+    [BLOCK_PLANKS] = { 25, 17,  9 },
 };
+
+uint16_t World_BlockColor(BlockType type)
+{
+    if (type >= BLOCK_COUNT)
+        return 0;
+    return RGB15(block_rgb[type][0], block_rgb[type][1], block_rgb[type][2]);
+}
 
 // Faux eclairage : chaque orientation de face a sa propre luminosite (sur 16).
 enum { FACE_TOP, FACE_PX, FACE_NX, FACE_PZ, FACE_NZ, FACE_COUNT };
