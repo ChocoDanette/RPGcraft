@@ -755,7 +755,7 @@ static void draw_block_marker(int bx, int by, int bz, uint16_t color)
 void Villagers_Draw(void)
 {
     // Marqueurs semi-transparents (destination, travail, selection)
-    NE_PolyFormat(14, 1, 0, NE_CULL_BACK, 0);
+    NE_PolyFormat(14, 1, 0, NE_CULL_BACK, NE_FOG_ENABLE);
     for (int i = 0; i < villager_count; i++)
     {
         Villager *v = &villagers[i];
@@ -789,7 +789,7 @@ void Villagers_Draw(void)
         }
     }
 
-    NE_PolyFormat(31, 0, 0, NE_CULL_BACK, 0);
+    NE_PolyFormat(31, 0, 0, NE_CULL_BACK, NE_FOG_ENABLE);
     for (int i = 0; i < villager_count; i++)
     {
         Villager *v = &villagers[i];

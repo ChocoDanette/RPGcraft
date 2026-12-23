@@ -43,6 +43,48 @@ typedef struct {
     int material; // indice dans build_materials
 } Game;
 
+#define SKY_COLOR RGB15(15, 22, 31)
+
+// Plans de coupure de la camera (en unites)
+#define CLIP_NEAR 0.5f
+#define CLIP_FAR  40.0f
+
+// Profondeur (Z-buffer, 15 bits) d'un point a la distance d de la camera,
+// pour la projection perspective de Nitro Engine.
+static int fog_depth(float d)
+{
+    float n = CLIP_NEAR, f = CLIP_FAR;
+    float z = (f + n) / (f - n) - (2 * f * n) / ((f - n) * d);
+    int depth = (int)((z + 1.0f) / 2.0f * 0x7FFF);
+    return depth < 0 ? 0 : (depth > 0x7FFF ? 0x7FFF : depth);
+}
+
+// Brouillard couleur ciel : le bord de la zone affichee se fond dans le ciel
+// au lieu d'apparaitre d'un coup. Il commence un peu derriere le point
+// regarde, donc il suit le zoom.
+static void update_fog(int32_t cam_distance)
+{
+    static int32_t last = -1;
+    if (cam_distance == last)
+        return;
+    last = cam_distance;
+
+    float d0 = cam_distance / 4096.0f + 2.5f; // debut du brouillard
+    float d1 = d0 + 6.0f;                     // brouillard total
+    int start = fog_depth(d0);
+    int end = fog_depth(d1);
+
+    // Chaque entree de la table couvre 0x400 >> 5 = 32 unites de
+    // profondeur ; la densite monte de 2 * mass par entree jusqu'a 127.
+    int entries = (end - start) / 32;
+    if (entries < 1)
+        entries = 1;
+    int mass = (127 + 2 * entries - 1) / (2 * entries);
+    if (mass < 1)
+        mass = 1;
+    NE_FogEnable(5, SKY_COLOR, 31, mass, start);
+}
+
 // Blocs restants sur les chantiers
 static int zone_blocks;
 
@@ -495,8 +537,10 @@ int main(int argc, char *argv[])
     NE_TextureSystemReset(0, 0, NE_VRAM_AB);
     consoleDemoInit(); // console sur l'autre ecran (celui du haut)
 
-    NE_ClearColorSet(RGB15(15, 22, 31), 31, 63); // ciel
-    NE_ClippingPlanesSet(0.1, 40.0);
+    NE_ClearColorSet(SKY_COLOR, 31, 63); // ciel
+    NE_ClippingPlanesSet(CLIP_NEAR, CLIP_FAR);
+
+
     NE_AntialiasEnable(true);
 
     Camera_Init(&game.camera);
@@ -547,6 +591,7 @@ int main(int argc, char *argv[])
         handle_touch(&game, down, held, keysUp());
 
         Camera_Update(&game.camera, held);
+        update_fog(game.camera.distance);
         Villagers_Update();
         zone_blocks = Zones_Update();
         World_Update(); // reconstruit les chunks modifies

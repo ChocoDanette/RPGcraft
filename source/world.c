@@ -641,7 +641,7 @@ void World_Draw(const ViewInfo *view)
     }
 
     // Pas de lumiere materielle : la couleur de chaque face est deja calculee.
-    NE_PolyFormat(31, 0, 0, NE_CULL_BACK, 0);
+    NE_PolyFormat(31, 0, 0, NE_CULL_BACK, NE_FOG_ENABLE);
 
     drawn_quads = 0;
     drawn_chunks = 0;
