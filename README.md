@@ -6,28 +6,28 @@ des villageois.
 
 ![Capture dans un émulateur](docs/capture.png)
 
-## État actuel (squelette)
+## État actuel
 
-- Terrain de 16 × 16 colonnes généré aléatoirement : herbe, terre, pierre,
-  sable, eau, neige et quelques arbres.
-- Seules les faces visibles sont dessinées (environ 700 faces, alors que la DS
-  accepte au plus 2048 polygones par image). Le terrain est envoyé au GPU sous
-  forme de « display list », ce qui coûte très peu de processeur.
+- Terrain de 64 × 64 colonnes (12 blocs de haut) généré aléatoirement :
+  herbe, terre, pierre, sable, eau, neige et environ 70 arbres.
+- Le monde est découpé en *chunks* de 8 × 8 colonnes. Chaque chunk a son
+  propre maillage (une « display list » envoyée au GPU par DMA), qui ne
+  contient que les faces visibles ; les faces latérales identiques empilées
+  sont fusionnées. On ne dessine que les chunks dans le champ de la caméra,
+  du plus proche au plus lointain, sans dépasser le budget de la DS
+  (6144 sommets, soit 1536 quads par image).
 - Caméra orbitale qu'on peut déplacer, tourner, incliner et zoomer.
-- 4 villageois qui se promènent au hasard (en attendant les ordres et la
-  recherche de chemin).
-- Écran du bas : commandes et infos de debug.
-
-## Commandes
-
-| Touche          | Action                          |
-|-----------------|---------------------------------|
-| Croix           | Déplacer la vue                 |
-| L / R           | Tourner autour du point regardé |
-| X / B           | Incliner la caméra              |
-| A / Y           | Zoomer / dézoomer               |
-| SELECT          | Recentrer la caméra             |
-| START           | Générer un nouveau monde        |
+- 6 villageois. On en choisit un en le touchant au stylet, puis on touche le
+  terrain pour lui donner un ordre :
+  - **aller** quelque part (il calcule son chemin en contournant l'eau, les
+    arbres et les marches de plus d'un bloc ; si l'endroit est inaccessible,
+    il va au plus près) ;
+  - **couper un arbre** (toucher le tronc ou le feuillage) : il va à côté,
+    travaille, et l'arbre disparaît (+ bois) ;
+  - **miner un bloc** (bouton pioche) : il va à côté, travaille, et le bloc
+    disparaît (+ la ressource). La pierre est plus longue à miner.
+- Les ressources récoltées s'affichent sur l'écran du haut.
+- Les villageois qui n'ont pas d'ordre se promènent.
 
 ## Compiler (Windows)
 
@@ -76,8 +76,6 @@ jeu automatiquement. Pour récupérer le fichier :
      depuis le menu de la 3DS ;
    - choisis `rpgcraft.nds` dans le menu de la R4.
 
-Remarque : le compteur « Polygones » de l'écran du bas peut rester à 0 sur
-certains émulateurs (c'est le cas de DeSmuME) ; seul le compteur « Faces » est calculé par le jeu lui-même.
 
 ## Organisation du code
 
@@ -86,16 +84,16 @@ Makefile            compilation (BlocksDS + Nitro Engine)
 source/main.c       boucle principale, écran du bas, touches globales
 source/world.c      stockage des blocs, génération du terrain, maillage
 source/camera.c     caméra orbitale
-source/villager.c   villageois (promenade aléatoire pour l'instant)
+source/villager.c   villageois (sélection, ordres, déplacements)
+source/path.c       recherche de chemin (parcours en largeur) sur les colonnes
 ```
 
 Unités : un bloc mesure 0,5 unité 3D. La DS limite les coordonnées des sommets
-à ±8 unités, ce qui donne un monde de 32 blocs de large au maximum autour de
-l'origine (pour plus grand, il faudra découper le monde en morceaux).
+à ±8 unités : les sommets de chaque chunk sont donc relatifs à son coin, et le
+chunk est placé dans le monde par une translation.
 
 ## Prochaines étapes
 
-1. Sélectionner un bloc ou un villageois avec l'écran tactile.
-2. Donner des ordres (aller ici, couper un arbre, miner un bloc).
-3. Recherche de chemin (A*) sur la grille de blocs.
-4. Textures pour les blocs.
+1. Construire : poser des blocs avec les ressources récoltées.
+2. File d'ordres (miner toute une zone, plusieurs villageois sur un chantier).
+3. Textures pour les blocs, brouillard au loin.

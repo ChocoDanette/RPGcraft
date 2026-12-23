@@ -2,17 +2,31 @@
 #ifndef WORLD_H__
 #define WORLD_H__
 
+#include <stdbool.h>
 #include <stdint.h>
 
 // Taille du monde en blocs. X/Z = plan horizontal, Y = hauteur.
-#define WORLD_W 16
-#define WORLD_D 16
-#define WORLD_H 8
+#define WORLD_W 64
+#define WORLD_D 64
+#define WORLD_H 12
+
+#define SEA_LEVEL 3 // les cases d'air sous ce niveau sont remplies d'eau
+
+// Le monde est decoupe en "chunks" de CHUNK_SIZE x CHUNK_SIZE colonnes.
+// Chaque chunk a son propre maillage : on ne dessine que les chunks visibles
+// et on ne reconstruit que ceux qui ont change.
+#define CHUNK_SIZE 8
+#define CHUNKS_X (WORLD_W / CHUNK_SIZE)
+#define CHUNKS_Z (WORLD_D / CHUNK_SIZE)
 
 // Taille d'un bloc en unites v16 (4.12 virgule fixe) : 0.5 unite.
-// Les sommets v16 sont limites a [-8, 8[, donc 16 blocs * 0.5 = 8 unites
-// tiennent en centrant le monde sur l'origine.
+// Les sommets v16 sont limites a [-8, 8[ : les sommets d'un chunk sont donc
+// relatifs a son coin (8 blocs * 0.5 = 4 unites), et le chunk est place dans
+// le monde avec une translation.
 #define BLOCK_SIZE (1 << 11)
+
+// Conversion blocs (float) -> f32 (20.12) : 1 bloc = 0.5 unite = 2048
+#define BLOCKS_TO_F32(b) ((int32_t)((b) * 2048.0f))
 
 typedef enum {
     BLOCK_AIR = 0,
@@ -27,23 +41,51 @@ typedef enum {
     BLOCK_COUNT
 } BlockType;
 
+// Rayon en coordonnees de blocs. Le bloc (x, y, z) occupe le cube
+// [x, x+1] x [y, y+1] x [z, z+1].
+typedef struct {
+    float o[3]; // origine
+    float d[3]; // direction (pas forcement normalisee)
+} Ray;
+
+// Ce que voit la camera (en blocs), pour ne dessiner que les chunks utiles.
+typedef struct {
+    float eye[3];
+    float fwd[3], right[3], up[3]; // repere de la camera (normalise)
+    float tan_x, tan_y;            // demi-ouverture du champ de vision
+    float focus[3];                // point regarde
+} ViewInfo;
+
 // Genere un nouveau terrain a partir d'une graine.
 void World_Generate(uint32_t seed);
 
 // Bloc aux coordonnees donnees (BLOCK_AIR hors du monde).
 BlockType World_GetBlock(int x, int y, int z);
+
+// Modifie un bloc. Le maillage du chunk concerne sera reconstruit au
+// prochain World_Update().
 void World_SetBlock(int x, int y, int z, BlockType type);
 
-// Hauteur de la colonne (indice du premier bloc d'air au-dessus du sol).
+// Hauteur de la colonne (indice du premier bloc d'air au-dessus du sol,
+// sans compter les feuilles).
 int World_GetHeight(int x, int z);
 
-// Reconstruit la display list (a appeler apres une modification du monde).
-void World_BuildMesh(void);
+// Cherche le premier bloc touche par le rayon (l'eau compte). Renvoie false
+// si le rayon ne touche rien. *t est la distance le long du rayon (en
+// multiples de d).
+bool World_Raycast(const Ray *ray, int *bx, int *by, int *bz, float *t);
 
-// Dessine le terrain (a appeler dans la fonction de dessin 3D).
-void World_Draw(void);
+// Reconstruit les maillages des chunks modifies.
+void World_Update(void);
 
-// Nombre de faces (quads) dans le maillage actuel.
-int World_GetQuadCount(void);
+// Dessine les chunks visibles (a appeler dans la fonction de dessin 3D).
+void World_Draw(const ViewInfo *view);
+
+// Statistiques du dernier dessin
+int World_GetDrawnQuads(void);
+int World_GetDrawnChunks(void);
+
+// Nom d'un type de bloc, pour l'affichage
+const char *World_BlockName(BlockType type);
 
 #endif // WORLD_H__
