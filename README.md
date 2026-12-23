@@ -42,6 +42,16 @@ des villageois.
     un pont). Le chantier attend s'il n'y a plus de matériau en stock.
   - Maintenir SELECT une seconde annule tous les chantiers.
 - Les ressources récoltées s'affichent sur l'écran du haut.
+- Les blocs ont des **textures** 16 × 16 (herbe, terre, pierre, sable, eau,
+  neige, écorce, cernes du bois, feuilles, planches) fabriquées au démarrage
+  par le jeu : pas de fichier image à gérer.
+- Un **brouillard** couleur ciel cache le bord de la zone affichée ; il suit
+  le zoom.
+- **Sauvegarde sur la carte SD** (`rpgcraft.sav` à la racine) : le monde, les
+  villageois, le stock et les chantiers. La partie est rechargée au
+  démarrage, sauvegardée automatiquement toutes les 2 minutes, et tout de
+  suite avec **L + R**. Pour recommencer à zéro : START (nouveau monde) ou
+  supprimer `rpgcraft.sav` de la carte.
 - Les villageois qui n'ont pas d'ordre se promènent.
 
 ## Compiler (Windows)
@@ -102,6 +112,8 @@ source/camera.c     caméra orbitale
 source/villager.c   villageois (sélection, ordres, déplacements)
 source/path.c       recherche de chemin (parcours en largeur) sur les colonnes
 source/zone.c       chantiers en zone (miner / construire un rectangle)
+source/textures.c   textures des blocs, générées au démarrage
+source/save.c       sauvegarde et chargement sur la carte SD
 ```
 
 Unités : un bloc mesure 0,5 unité 3D. La DS limite les coordonnées des sommets
@@ -110,5 +122,6 @@ chunk est placé dans le monde par une translation.
 
 ## Prochaines étapes
 
-1. Textures pour les blocs, brouillard au loin.
-2. Sauvegarde du monde sur la carte SD.
+1. Cycle jour / nuit et besoins des villageois (manger, dormir).
+2. Monde plus grand découpé en régions chargées depuis la carte SD.
+3. Sons et musique (maxmod).

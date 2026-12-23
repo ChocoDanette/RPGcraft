@@ -11,6 +11,7 @@
 
 #include "camera.h"
 #include "save.h"
+#include "textures.h"
 #include "villager.h"
 #include "world.h"
 #include "zone.h"
@@ -71,6 +72,8 @@ static void update_fog(int32_t cam_distance)
     last = cam_distance;
 
     float d0 = cam_distance / 4096.0f + 2.5f; // debut du brouillard
+    if (d0 < 7.0f)
+        d0 = 7.0f; // pas de brouillard tout pres, meme en zoomant
     float d1 = d0 + 6.0f;                     // brouillard total
     int start = fog_depth(d0);
     int end = fog_depth(d1);
@@ -537,6 +540,7 @@ int main(int argc, char *argv[])
     // pour les textures 3D.
     NE_TextureSystemReset(0, 0, NE_VRAM_AB);
     consoleDemoInit(); // console sur l'autre ecran (celui du haut)
+    Textures_Init();
 
     NE_ClearColorSet(SKY_COLOR, 31, 63); // ciel
     NE_ClippingPlanesSet(CLIP_NEAR, CLIP_FAR);
