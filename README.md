@@ -31,6 +31,16 @@ des villageois.
     planches (faites avec le bois), pierre, terre, sable. Poser un bloc dans
     l'eau la remplace, pour faire des ponts. Les villageois peuvent marcher
     sur les blocs posés et les remonter s'ils ne font qu'un bloc de haut.
+- **Chantiers en zone** : en mode pioche ou bloc, **glisse le stylet** d'un
+  bloc à un autre pour tracer un rectangle (16 × 16 au maximum, 8 chantiers
+  en même temps). Tous les villageois libres viennent y travailler, sans
+  qu'il faille les choisir :
+  - zone à miner : ils creusent tout le rectangle, de haut en bas, jusqu'au
+    niveau le plus bas touché (les arbres dedans sont abattus) ;
+  - zone à construire : ils posent une couche du matériau choisi sur tout le
+    rectangle, au niveau de la première face touchée (pratique pour un sol ou
+    un pont). Le chantier attend s'il n'y a plus de matériau en stock.
+  - Maintenir SELECT une seconde annule tous les chantiers.
 - Les ressources récoltées s'affichent sur l'écran du haut.
 - Les villageois qui n'ont pas d'ordre se promènent.
 
@@ -91,6 +101,7 @@ source/world.c      stockage des blocs, génération du terrain, maillage
 source/camera.c     caméra orbitale
 source/villager.c   villageois (sélection, ordres, déplacements)
 source/path.c       recherche de chemin (parcours en largeur) sur les colonnes
+source/zone.c       chantiers en zone (miner / construire un rectangle)
 ```
 
 Unités : un bloc mesure 0,5 unité 3D. La DS limite les coordonnées des sommets
@@ -99,7 +110,5 @@ chunk est placé dans le monde par une translation.
 
 ## Prochaines étapes
 
-1. File d'ordres (miner ou construire toute une zone, plusieurs villageois
-   sur un chantier).
-2. Textures pour les blocs, brouillard au loin.
-3. Sauvegarde du monde sur la carte SD.
+1. Textures pour les blocs, brouillard au loin.
+2. Sauvegarde du monde sur la carte SD.

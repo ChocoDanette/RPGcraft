@@ -14,6 +14,7 @@
 #include <NEMain.h>
 
 #include "path.h"
+#include "zone.h"
 #include "villager.h"
 #include "world.h"
 
@@ -50,6 +51,9 @@ typedef struct {
 static Villager villagers[MAX_VILLAGERS];
 static int villager_count;
 static int selected = -1;
+static int search_turn; // villageois qui cherche du travail cette image
+
+static bool try_zone_work(int index);
 
 static int stock[BLOCK_COUNT];
 
@@ -264,6 +268,11 @@ void Villagers_Update(void)
 {
     static const int dirs[4][2] = { {1, 0}, {-1, 0}, {0, 1}, {0, -1} };
 
+    // Un seul villageois cherche du travail par image (la recherche de
+    // chemin coute cher)
+    if (villager_count > 0)
+        search_turn = (search_turn + 1) % villager_count;
+
     for (int i = 0; i < villager_count; i++)
     {
         Villager *v = &villagers[i];
@@ -340,8 +349,11 @@ void Villagers_Update(void)
         }
 
         // STATE_IDLE : le villageois selectionne attend les ordres, les
-        // autres se promenent.
+        // autres vont travailler sur les chantiers, ou se promenent.
         if (i == selected)
+            continue;
+
+        if (i == search_turn && try_zone_work(i))
             continue;
 
         if (v->wait > 0)
@@ -484,14 +496,14 @@ bool Villagers_MoveTo(int index, int bx, int bz)
     return true;
 }
 
-bool Villagers_Mine(int index, int bx, int by, int bz)
+static bool order_mine(int index, int bx, int by, int bz, bool chop_trees)
 {
     if (index < 0 || index >= villager_count)
         return false;
     BlockType t = World_GetBlock(bx, by, bz);
     if (t == BLOCK_AIR || t == BLOCK_WATER)
         return false;
-    if (t == BLOCK_WOOD || t == BLOCK_LEAVES)
+    if (t == BLOCK_WOOD || (chop_trees && t == BLOCK_LEAVES))
         return Villagers_Chop(index, bx, by, bz);
 
     Villager *v = &villagers[index];
@@ -505,6 +517,48 @@ bool Villagers_Mine(int index, int bx, int by, int bz)
     v->job_z = bz;
     begin_walk(v);
     return true;
+}
+
+bool Villagers_Mine(int index, int bx, int by, int bz)
+{
+    return order_mine(index, bx, by, bz, true);
+}
+
+// Un autre villageois travaille-t-il deja sur ce bloc ?
+static bool block_claimed(int x, int y, int z)
+{
+    for (int i = 0; i < villager_count; i++)
+    {
+        const Villager *v = &villagers[i];
+        if (v->job == JOB_NONE || v->job_x != x || v->job_z != z)
+            continue;
+        if (v->job == JOB_CHOP || v->job_y == y)
+            return true;
+    }
+    return false;
+}
+
+// Le villageois libre cherche le travail le plus proche sur les chantiers.
+static bool try_zone_work(int index)
+{
+    Villager *v = &villagers[index];
+    if (Zones_Count() == 0)
+        return false;
+
+    ZoneWork work[3];
+    int n = Zones_FindWork(v->bx, v->bz, block_claimed, work, 3);
+    for (int k = 0; k < n; k++)
+    {
+        bool ok;
+        if (work[k].build)
+            ok = Villagers_Build(index, work[k].x, work[k].y, work[k].z,
+                                 work[k].material);
+        else // les feuilles d'une zone sont minees une par une
+            ok = order_mine(index, work[k].x, work[k].y, work[k].z, false);
+        if (ok)
+            return true;
+    }
+    return false;
 }
 
 bool Villagers_Chop(int index, int bx, int by, int bz)

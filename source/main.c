@@ -12,6 +12,7 @@
 #include "camera.h"
 #include "villager.h"
 #include "world.h"
+#include "zone.h"
 
 // Mode des ordres donnes au stylet
 typedef enum {
@@ -41,6 +42,9 @@ typedef struct {
     OrderMode mode;
     int material; // indice dans build_materials
 } Game;
+
+// Blocs restants sur les chantiers
+static int zone_blocks;
 
 // Derniere ligne de message affichee sur l'ecran du haut
 static char message[64] = "";
@@ -111,6 +115,8 @@ static void draw_buttons(const Game *game)
     }
 }
 
+static void draw_drag_preview(const Game *game);
+
 static void draw_3d_scene(void *arg)
 {
     Game *game = arg;
@@ -121,6 +127,8 @@ static void draw_3d_scene(void *arg)
     Camera_Use(&game->camera);
     World_Draw(&view);
     Villagers_Draw();
+    Zones_Draw();
+    draw_drag_preview(game);
 
     draw_buttons(game);
 }
@@ -129,6 +137,7 @@ static void new_world(Game *game, uint32_t seed)
 {
     srand(seed);
     World_Generate(seed);
+    Zones_Clear();
     Camera_Reset(&game->camera);
     Villagers_Spawn(WORLD_W / 2, WORLD_D / 2);
 }
@@ -143,9 +152,10 @@ static void print_help(void)
     printf("  pioche: miner le bloc\n");
     printf("  bloc: construire (retoucher\n");
     printf("    le bouton = autre materiau)\n");
-    printf("Croix:vue  L/R:tourner\n");
-    printf("X/B:incliner  A/Y:zoom\n");
-    printf("SELECT:camera  START:monde\n");
+    printf("  glisser (pioche/bloc): zone\n");
+    printf("Croix:vue L/R:tourner A/Y:zoom\n");
+    printf("X/B:incliner  START:monde\n");
+    printf("SELECT:camera (tenir:annuler)");
 }
 
 // ---------------------------------------------------------------------------
@@ -178,25 +188,59 @@ static bool handle_buttons(Game *game, int px, int py)
     return false;
 }
 
-static void handle_touch(Game *game, int px, int py)
-{
-    if (handle_buttons(game, px, py))
-        return;
+// Ce que le stylet touche dans le monde
+typedef struct {
+    int villager;      // villageois touche (-1 si aucun, ou cache par un bloc)
+    bool hit;          // un bloc est touche
+    int bx, by, bz;    // ce bloc
+    int px, py, pz;    // ou poser un bloc (contre la face touchee)
+    bool can_place;    // la position de pose est valide
+} TouchHit;
 
+static void touch_hit(const Game *game, int sx, int sy, TouchHit *h)
+{
     Ray ray;
-    Camera_GetRay(&game->camera, px, py, &ray);
+    Camera_GetRay(&game->camera, sx, sy, &ray);
 
     float t_villager;
     int v = Villagers_Pick(&ray, &t_villager);
 
-    int bx, by, bz;
     float t_block;
     int normal[3];
-    bool hit_block = World_Raycast(&ray, &bx, &by, &bz, &t_block, normal);
+    h->hit = World_Raycast(&ray, &h->bx, &h->by, &h->bz, &t_block, normal);
 
-    // Le villageois est devant le bloc touche (ou il n'y a pas de bloc)
-    if (v >= 0 && (!hit_block || t_villager <= t_block))
+    // Le villageois compte s'il est devant le bloc touche
+    h->villager = (v >= 0 && (!h->hit || t_villager <= t_block)) ? v : -1;
+
+    h->can_place = false;
+    if (h->hit)
     {
+        // On construit contre la face touchee. Dans l'eau, le bloc remplace
+        // l'eau (pour faire des ponts).
+        h->px = h->bx;
+        h->py = h->by;
+        h->pz = h->bz;
+        if (World_GetBlock(h->bx, h->by, h->bz) == BLOCK_WATER)
+        {
+            h->can_place = true;
+        }
+        else if (normal[0] != 0 || normal[1] != 0 || normal[2] != 0)
+        {
+            h->px += normal[0];
+            h->py += normal[1];
+            h->pz += normal[2];
+            h->can_place = true;
+        }
+    }
+}
+
+// Toucher simple : choisir un villageois, ou donner un ordre au villageois
+// choisi.
+static void handle_tap(Game *game, const TouchHit *h)
+{
+    if (h->villager >= 0)
+    {
+        int v = h->villager;
         if (Villagers_GetSelected() == v)
         {
             Villagers_Select(-1);
@@ -210,18 +254,21 @@ static void handle_touch(Game *game, int px, int py)
         return;
     }
 
-    if (!hit_block)
+    if (!h->hit)
     {
         snprintf(message, sizeof(message), "Rien ici");
         return;
     }
 
-    BlockType block = World_GetBlock(bx, by, bz);
+    BlockType block = World_GetBlock(h->bx, h->by, h->bz);
     int sel = Villagers_GetSelected();
     if (sel < 0)
     {
-        snprintf(message, sizeof(message), "Bloc : %s (%d,%d,%d)",
-                 World_BlockName(block), bx, by, bz);
+        if (game->mode == MODE_GO)
+            snprintf(message, sizeof(message), "Bloc : %s (%d,%d,%d)",
+                     World_BlockName(block), h->bx, h->by, h->bz);
+        else
+            snprintf(message, sizeof(message), "Glisse pour une zone");
         return;
     }
 
@@ -237,22 +284,8 @@ static void handle_touch(Game *game, int px, int py)
                      World_BlockName(res));
             return;
         }
-
-        // On construit contre la face touchee. Dans l'eau, le bloc remplace
-        // l'eau (pour faire des ponts).
-        int px = bx, py = by, pz = bz;
-        if (block != BLOCK_WATER)
-        {
-            if (normal[0] == 0 && normal[1] == 0 && normal[2] == 0)
-            {
-                snprintf(message, sizeof(message), "Impossible de construire ici !");
-                return;
-            }
-            px += normal[0];
-            py += normal[1];
-            pz += normal[2];
-        }
-        ok = Villagers_Build(sel, px, py, pz, material);
+        ok = h->can_place
+             && Villagers_Build(sel, h->px, h->py, h->pz, material);
         if (!ok)
         {
             snprintf(message, sizeof(message), "Impossible de construire ici !");
@@ -262,17 +295,17 @@ static void handle_touch(Game *game, int px, int py)
     }
     else if (block == BLOCK_WOOD || block == BLOCK_LEAVES)
     {
-        ok = Villagers_Chop(sel, bx, by, bz);
+        ok = Villagers_Chop(sel, h->bx, h->by, h->bz);
         what = "va couper l'arbre";
     }
     else if (game->mode == MODE_MINE)
     {
-        ok = Villagers_Mine(sel, bx, by, bz);
+        ok = Villagers_Mine(sel, h->bx, h->by, h->bz);
         what = "va miner";
     }
     else
     {
-        ok = Villagers_MoveTo(sel, bx, bz);
+        ok = Villagers_MoveTo(sel, h->bx, h->bz);
         what = "en route";
     }
 
@@ -280,6 +313,117 @@ static void handle_touch(Game *game, int px, int py)
         snprintf(message, sizeof(message), "Villageois %d %s", sel + 1, what);
     else
         snprintf(message, sizeof(message), "Impossible d'y aller !");
+}
+
+// Zone tracee en glissant le stylet de "a" a "b"
+static void handle_zone(Game *game, const TouchHit *a, const TouchHit *b)
+{
+    bool ok;
+    if (game->mode == MODE_MINE)
+    {
+        int y = a->by < b->by ? a->by : b->by;
+        ok = Zones_Add(ZONE_MINE, a->bx, a->bz, b->bx, b->bz, y, BLOCK_AIR);
+        if (ok)
+            snprintf(message, sizeof(message), "Chantier : miner");
+    }
+    else
+    {
+        BlockType material = build_materials[game->material];
+        ok = Zones_Add(ZONE_BUILD, a->px, a->pz, b->px, b->pz, a->py, material);
+        if (ok)
+            snprintf(message, sizeof(message), "Chantier : %s",
+                     World_BlockName(material));
+    }
+    if (!ok)
+        snprintf(message, sizeof(message), "Trop de chantiers !");
+}
+
+// Etat du stylet entre l'appui et le relachement
+typedef struct {
+    bool active;     // un appui est en cours dans le monde 3D
+    TouchHit start;  // ce qui a ete touche a l'appui
+    TouchHit end;    // ce qui est touche maintenant
+    bool zone;       // le stylet a glisse sur un autre bloc : c'est une zone
+} Drag;
+
+static Drag drag;
+
+static bool drag_is_zone(const Game *game)
+{
+    if (game->mode == MODE_GO || drag.start.villager >= 0 || !drag.start.hit)
+        return false;
+    if (!drag.end.hit)
+        return false;
+    if (game->mode == MODE_BUILD)
+        return drag.start.can_place && drag.end.can_place
+               && (drag.start.px != drag.end.px || drag.start.pz != drag.end.pz);
+    return drag.start.bx != drag.end.bx || drag.start.bz != drag.end.bz;
+}
+
+static void handle_touch(Game *game, uint32_t down, uint32_t held, uint32_t up)
+{
+    if (down & KEY_TOUCH)
+    {
+        touchPosition touch;
+        touchRead(&touch);
+        if (handle_buttons(game, touch.px, touch.py))
+            return;
+
+        touch_hit(game, touch.px, touch.py, &drag.start);
+        drag.end = drag.start;
+        drag.zone = false;
+
+        if (game->mode == MODE_GO || drag.start.villager >= 0)
+        {
+            // Pas de zone possible : on agit tout de suite
+            handle_tap(game, &drag.start);
+            return;
+        }
+        drag.active = true;
+        return;
+    }
+
+    if (!drag.active)
+        return;
+
+    if (held & KEY_TOUCH)
+    {
+        touchPosition touch;
+        touchRead(&touch);
+        TouchHit h;
+        touch_hit(game, touch.px, touch.py, &h);
+        if (h.hit)
+            drag.end = h;
+        if (drag_is_zone(game))
+            drag.zone = true;
+        return;
+    }
+
+    if (up & KEY_TOUCH)
+    {
+        drag.active = false;
+        if (drag.zone && drag_is_zone(game))
+            handle_zone(game, &drag.start, &drag.end);
+        else
+            handle_tap(game, &drag.start);
+    }
+}
+
+static void draw_drag_preview(const Game *game)
+{
+    if (!drag.active || !drag_is_zone(game))
+        return;
+    if (game->mode == MODE_MINE)
+    {
+        int y = drag.start.by < drag.end.by ? drag.start.by : drag.end.by;
+        Zones_DrawPreview(ZONE_MINE, drag.start.bx, drag.start.bz,
+                          drag.end.bx, drag.end.bz, y);
+    }
+    else
+    {
+        Zones_DrawPreview(ZONE_BUILD, drag.start.px, drag.start.pz,
+                          drag.end.px, drag.end.pz, drag.start.py);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -321,6 +465,9 @@ static void print_status(const Game *game, uint32_t seed)
         snprintf(line, sizeof(line), "A poser : %s (%d)", World_BlockName(mat),
                  Villagers_GetStock(Villagers_StockFor(mat)));
         printf("\x1b[18;0H%-32.32s", line);
+        snprintf(line, sizeof(line), "Chantiers : %d (%d blocs)", Zones_Count(),
+                 zone_blocks);
+        printf("\x1b[19;0H%-32.32s", line);
     }
 
     printf("\x1b[20;0HGraine : %-10lu", (unsigned long)seed);
@@ -362,6 +509,7 @@ int main(int argc, char *argv[])
     print_help();
 
     int frame = 0;
+    zone_blocks = 0;
 
     while (1)
     {
@@ -381,15 +529,26 @@ int main(int argc, char *argv[])
         if (down & KEY_SELECT)
             Camera_Reset(&game.camera);
 
-        if (down & KEY_TOUCH)
+        // SELECT maintenu une seconde : annuler tous les chantiers
+        static int select_frames;
+        if (held & KEY_SELECT)
         {
-            touchPosition touch;
-            touchRead(&touch);
-            handle_touch(&game, touch.px, touch.py);
+            if (++select_frames == 60 && Zones_Count() > 0)
+            {
+                Zones_Clear();
+                snprintf(message, sizeof(message), "Chantiers annules");
+            }
         }
+        else
+        {
+            select_frames = 0;
+        }
+
+        handle_touch(&game, down, held, keysUp());
 
         Camera_Update(&game.camera, held);
         Villagers_Update();
+        zone_blocks = Zones_Update();
         World_Update(); // reconstruit les chunks modifies
 
         NE_ProcessArg(draw_3d_scene, &game);
