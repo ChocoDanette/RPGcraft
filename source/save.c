@@ -1,0 +1,105 @@
+// RPGcraft - sauvegarde sur la carte SD
+//
+// Le fichier "rpgcraft.sav" est ecrit a la racine de la carte SD (celle de
+// la R4, ou celle de la DSi/3DS en mode DSi). Il contient :
+//   - un en-tete (signature, version, graine du monde) ;
+//   - tous les blocs du monde ;
+//   - les villageois et le stock de ressources ;
+//   - les chantiers en cours.
+
+#include <stdio.h>
+#include <string.h>
+
+#include <fat.h>
+#include <nds.h>
+
+#include "save.h"
+#include "villager.h"
+#include "world.h"
+#include "zone.h"
+
+#define SAVE_PATH    "fat:/rpgcraft.sav"
+#define SAVE_TMP     "fat:/rpgcraft.tmp"
+#define SAVE_MAGIC   "RPGC"
+#define SAVE_VERSION 1
+
+typedef struct {
+    char magic[4];
+    uint32_t version;
+    uint32_t seed;
+    uint16_t world_w, world_h, world_d, block_count;
+} SaveHeader;
+
+static bool sd_ok;
+
+bool Save_Init(void)
+{
+    sd_ok = fatInitDefault();
+    return sd_ok;
+}
+
+bool Save_Available(void)
+{
+    return sd_ok;
+}
+
+bool Save_Write(uint32_t seed)
+{
+    if (!sd_ok)
+        return false;
+
+    // On ecrit d'abord dans un fichier temporaire : si la console s'eteint
+    // pendant l'ecriture, l'ancienne sauvegarde reste intacte.
+    FILE *f = fopen(SAVE_TMP, "wb");
+    if (f == NULL)
+        return false;
+
+    SaveHeader h;
+    memcpy(h.magic, SAVE_MAGIC, 4);
+    h.version = SAVE_VERSION;
+    h.seed = seed;
+    h.world_w = WORLD_W;
+    h.world_h = WORLD_H;
+    h.world_d = WORLD_D;
+    h.block_count = BLOCK_COUNT;
+
+    bool ok = fwrite(&h, sizeof(h), 1, f) == 1
+              && World_Save(f)
+              && Villagers_Save(f)
+              && Zones_Save(f);
+    ok = (fclose(f) == 0) && ok;
+    if (!ok)
+    {
+        remove(SAVE_TMP);
+        return false;
+    }
+
+    remove(SAVE_PATH);
+    return rename(SAVE_TMP, SAVE_PATH) == 0;
+}
+
+bool Save_Read(uint32_t *seed)
+{
+    if (!sd_ok)
+        return false;
+
+    FILE *f = fopen(SAVE_PATH, "rb");
+    if (f == NULL)
+        return false;
+
+    SaveHeader h;
+    bool ok = fread(&h, sizeof(h), 1, f) == 1
+              && memcmp(h.magic, SAVE_MAGIC, 4) == 0
+              && h.version == SAVE_VERSION
+              && h.world_w == WORLD_W && h.world_h == WORLD_H
+              && h.world_d == WORLD_D && h.block_count == BLOCK_COUNT;
+    if (ok)
+    {
+        ok = World_Load(f) && Villagers_Load(f);
+        if (ok)
+            Zones_Load(f); // facultatif
+        *seed = h.seed;
+    }
+    fclose(f);
+    return ok;
+}

@@ -26,7 +26,32 @@ des villageois.
     travaille, et l'arbre disparaît (+ bois) ;
   - **miner un bloc** (bouton pioche) : il va à côté, travaille, et le bloc
     disparaît (+ la ressource). La pierre est plus longue à miner.
+  - **construire** (bouton bloc) : il pose un bloc contre la face touchée,
+    pris dans les ressources. Retoucher le bouton change de matériau :
+    planches (faites avec le bois), pierre, terre, sable. Poser un bloc dans
+    l'eau la remplace, pour faire des ponts. Les villageois peuvent marcher
+    sur les blocs posés et les remonter s'ils ne font qu'un bloc de haut.
+- **Chantiers en zone** : en mode pioche ou bloc, **glisse le stylet** d'un
+  bloc à un autre pour tracer un rectangle (16 × 16 au maximum, 8 chantiers
+  en même temps). Tous les villageois libres viennent y travailler, sans
+  qu'il faille les choisir :
+  - zone à miner : ils creusent tout le rectangle, de haut en bas, jusqu'au
+    niveau le plus bas touché (les arbres dedans sont abattus) ;
+  - zone à construire : ils posent une couche du matériau choisi sur tout le
+    rectangle, au niveau de la première face touchée (pratique pour un sol ou
+    un pont). Le chantier attend s'il n'y a plus de matériau en stock.
+  - Maintenir SELECT une seconde annule tous les chantiers.
 - Les ressources récoltées s'affichent sur l'écran du haut.
+- Les blocs ont des **textures** 16 × 16 (herbe, terre, pierre, sable, eau,
+  neige, écorce, cernes du bois, feuilles, planches) fabriquées au démarrage
+  par le jeu : pas de fichier image à gérer.
+- Un **brouillard** couleur ciel cache le bord de la zone affichée ; il suit
+  le zoom.
+- **Sauvegarde sur la carte SD** (`rpgcraft.sav` à la racine) : le monde, les
+  villageois, le stock et les chantiers. La partie est rechargée au
+  démarrage, sauvegardée automatiquement toutes les 2 minutes, et tout de
+  suite avec **L + R**. Pour recommencer à zéro : START (nouveau monde) ou
+  supprimer `rpgcraft.sav` de la carte.
 - Les villageois qui n'ont pas d'ordre se promènent.
 
 ## Compiler (Windows)
@@ -86,6 +111,9 @@ source/world.c      stockage des blocs, génération du terrain, maillage
 source/camera.c     caméra orbitale
 source/villager.c   villageois (sélection, ordres, déplacements)
 source/path.c       recherche de chemin (parcours en largeur) sur les colonnes
+source/zone.c       chantiers en zone (miner / construire un rectangle)
+source/textures.c   textures des blocs, générées au démarrage
+source/save.c       sauvegarde et chargement sur la carte SD
 ```
 
 Unités : un bloc mesure 0,5 unité 3D. La DS limite les coordonnées des sommets
@@ -94,6 +122,6 @@ chunk est placé dans le monde par une translation.
 
 ## Prochaines étapes
 
-1. Construire : poser des blocs avec les ressources récoltées.
-2. File d'ordres (miner toute une zone, plusieurs villageois sur un chantier).
-3. Textures pour les blocs, brouillard au loin.
+1. Cycle jour / nuit et besoins des villageois (manger, dormir).
+2. Monde plus grand découpé en régions chargées depuis la carte SD.
+3. Sons et musique (maxmod).

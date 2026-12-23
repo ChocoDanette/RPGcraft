@@ -17,13 +17,16 @@
 #include <nds.h>
 #include <NEMain.h>
 
+#include "textures.h"
 #include "world.h"
 
 static uint8_t blocks[WORLD_W][WORLD_H][WORLD_D];
 
+// Chaque chunk a une display list par texture : on active une texture,
+// puis on dessine toutes les faces qui l'utilisent.
 typedef struct {
-    uint32_t *list;   // display list (NULL si le chunk est vide)
-    int quads;        // nombre de quads dans la liste
+    uint32_t *list[TEX_COUNT]; // display lists (NULL si aucune face)
+    int quads;        // nombre total de quads du chunk
     int max_y;        // hauteur du plus haut bloc + 1 (pour la visibilite)
     bool dirty;       // a reconstruire
 } Chunk;
@@ -44,6 +47,7 @@ const char *World_BlockName(BlockType type)
         [BLOCK_SNOW]   = "neige",
         [BLOCK_WOOD]   = "bois",
         [BLOCK_LEAVES] = "feuilles",
+        [BLOCK_PLANKS] = "planches",
     };
     if (type >= BLOCK_COUNT)
         return "?";
@@ -260,6 +264,53 @@ void World_SetBlock(int x, int y, int z, BlockType type)
     mark_dirty(x, z + 1);
 }
 
+// Les blocs sont lus et ecrits par petits morceaux qui passent par un tampon
+// separe : un gros fread()/fwrite() peut etre transfere directement par DMA
+// depuis/vers le tableau, ce qui pose des problemes de cache sur certaines
+// cartes (et dans certains emulateurs).
+#define IO_CHUNK 1000
+
+bool World_Save(FILE *f)
+{
+    static uint8_t buf[IO_CHUNK];
+    const uint8_t *src = &blocks[0][0][0];
+    size_t left = sizeof(blocks);
+    while (left > 0)
+    {
+        size_t n = left < IO_CHUNK ? left : IO_CHUNK;
+        memcpy(buf, src, n);
+        if (fwrite(buf, 1, n, f) != n)
+            return false;
+        src += n;
+        left -= n;
+    }
+    return true;
+}
+
+bool World_Load(FILE *f)
+{
+    static uint8_t buf[IO_CHUNK];
+    uint8_t *dst = &blocks[0][0][0];
+    size_t left = sizeof(blocks);
+    while (left > 0)
+    {
+        size_t n = left < IO_CHUNK ? left : IO_CHUNK;
+        if (fread(buf, 1, n, f) != n)
+            return false;
+        memcpy(dst, buf, n);
+        dst += n;
+        left -= n;
+    }
+    for (int x = 0; x < WORLD_W; x++)
+        for (int y = 0; y < WORLD_H; y++)
+            for (int z = 0; z < WORLD_D; z++)
+                if (blocks[x][y][z] >= BLOCK_COUNT)
+                    blocks[x][y][z] = BLOCK_AIR;
+    mark_all_dirty();
+    World_Update();
+    return true;
+}
+
 int World_GetHeight(int x, int z)
 {
     if (x < 0 || x >= WORLD_W || z < 0 || z >= WORLD_D)
@@ -277,7 +328,8 @@ int World_GetHeight(int x, int z)
 // Lancer de rayon (pour viser un bloc au stylet)
 // ---------------------------------------------------------------------------
 
-bool World_Raycast(const Ray *ray, int *bx, int *by, int *bz, float *t_out)
+bool World_Raycast(const Ray *ray, int *bx, int *by, int *bz, float *t_out,
+                   int normal[3])
 {
     // Algorithme "DDA" d'Amanatides & Woo : on avance de case en case le long
     // du rayon en franchissant a chaque fois la frontiere la plus proche.
@@ -309,6 +361,7 @@ bool World_Raycast(const Ray *ray, int *bx, int *by, int *bz, float *t_out)
     }
 
     float t = 0.0f;
+    int last_axis = -1; // axe de la derniere frontiere franchie
     for (int iter = 0; iter < 512; iter++)
     {
         BlockType b = World_GetBlock(pos[0], pos[1], pos[2]);
@@ -318,6 +371,13 @@ bool World_Raycast(const Ray *ray, int *bx, int *by, int *bz, float *t_out)
             *by = pos[1];
             *bz = pos[2];
             *t_out = t;
+            if (normal != NULL)
+            {
+                normal[0] = normal[1] = normal[2] = 0;
+                // On est entre dans le bloc par la face opposee au pas
+                if (last_axis >= 0)
+                    normal[last_axis] = -step[last_axis];
+            }
             return true;
         }
 
@@ -332,6 +392,7 @@ bool World_Raycast(const Ray *ray, int *bx, int *by, int *bz, float *t_out)
             axis = 2;
 
         t = t_max[axis];
+        last_axis = axis;
         pos[axis] += step[axis];
         t_max[axis] += t_delta[axis];
     }
@@ -354,7 +415,15 @@ static const uint8_t block_rgb[BLOCK_COUNT][3] = {
     [BLOCK_SNOW]   = { 29, 30, 31 },
     [BLOCK_WOOD]   = { 15,  9,  4 },
     [BLOCK_LEAVES] = {  5, 17,  5 },
+    [BLOCK_PLANKS] = { 25, 17,  9 },
 };
+
+uint16_t World_BlockColor(BlockType type)
+{
+    if (type >= BLOCK_COUNT)
+        return 0;
+    return RGB15(block_rgb[type][0], block_rgb[type][1], block_rgb[type][2]);
+}
 
 // Faux eclairage : chaque orientation de face a sa propre luminosite (sur 16).
 enum { FACE_TOP, FACE_PX, FACE_NX, FACE_PZ, FACE_NZ, FACE_COUNT };
@@ -377,9 +446,20 @@ static const int8_t face_dir[FACE_COUNT][3] = {
     [FACE_NZ]  = { 0, 0, -1 },
 };
 
-// Mots par quad : 1 (commandes) + 1 (couleur) + 3*2 (sommets) + 1 + 2
-#define WORDS_PER_QUAD 11
 #define MAX_CHUNK_QUADS 1200
+
+// Une face en attente, avant d'etre rangee dans la liste de sa texture
+typedef struct {
+    uint8_t tex;
+    uint16_t color;
+    int16_t v[4][3];  // sommets (v16, relatifs au coin du chunk)
+    int16_t uv[4][2]; // coordonnees de texture (pixels)
+} PendingQuad;
+
+static PendingQuad pending[MAX_CHUNK_QUADS];
+
+// Mots par quad : 3 mots de commandes + couleur + 4 x (texcoord + 2 sommet)
+#define WORDS_PER_QUAD 16
 
 // Liste de travail ; la liste definitive est copiee a la bonne taille.
 static uint32_t scratch[1 + 2 + MAX_CHUNK_QUADS * WORDS_PER_QUAD + 1];
@@ -399,40 +479,46 @@ static int clamp31(int v)
     return v < 0 ? 0 : (v > 31 ? 31 : v);
 }
 
-static uint32_t *emit_quad(uint32_t *p, uint16_t color, const int16_t v[4][3])
+#define TEXCOORD(q, i) TEXTURE_PACK(inttot16((q)->uv[i][0]), inttot16((q)->uv[i][1]))
+
+static uint32_t *emit_quad(uint32_t *p, const PendingQuad *q)
 {
-    *p++ = FIFO_COMMAND_PACK(FIFO_COLOR, FIFO_VERTEX16, FIFO_VERTEX16,
-                             FIFO_VERTEX16);
-    *p++ = color;
-    for (int i = 0; i < 3; i++)
-    {
-        *p++ = VERTEX_PACK(v[i][0], v[i][1]);
-        *p++ = (uint16_t)v[i][2];
-    }
+    *p++ = FIFO_COMMAND_PACK(FIFO_COLOR, FIFO_TEX_COORD, FIFO_VERTEX16,
+                             FIFO_TEX_COORD);
+    *p++ = q->color;
+    *p++ = TEXCOORD(q, 0);
+    *p++ = VERTEX_PACK(q->v[0][0], q->v[0][1]);
+    *p++ = (uint16_t)q->v[0][2];
+    *p++ = TEXCOORD(q, 1);
+
+    *p++ = FIFO_COMMAND_PACK(FIFO_VERTEX16, FIFO_TEX_COORD, FIFO_VERTEX16,
+                             FIFO_TEX_COORD);
+    *p++ = VERTEX_PACK(q->v[1][0], q->v[1][1]);
+    *p++ = (uint16_t)q->v[1][2];
+    *p++ = TEXCOORD(q, 2);
+    *p++ = VERTEX_PACK(q->v[2][0], q->v[2][1]);
+    *p++ = (uint16_t)q->v[2][2];
+    *p++ = TEXCOORD(q, 3);
+
     *p++ = FIFO_COMMAND_PACK(FIFO_VERTEX16, FIFO_NOP, FIFO_NOP, FIFO_NOP);
-    *p++ = VERTEX_PACK(v[3][0], v[3][1]);
-    *p++ = (uint16_t)v[3][2];
+    *p++ = VERTEX_PACK(q->v[3][0], q->v[3][1]);
+    *p++ = (uint16_t)q->v[3][2];
     return p;
 }
 
-static uint16_t face_color(BlockType t, int f, int shade_offset)
+// Couleur des sommets : un gris qui assombrit la texture selon
+// l'orientation de la face (faux eclairage).
+static uint16_t face_shade(int f, int shade_offset)
 {
-    int light = face_light[f];
-    int r = clamp31((block_rgb[t][0] * light) / 16 - shade_offset);
-    int g = clamp31((block_rgb[t][1] * light) / 16 - shade_offset);
-    int b = clamp31((block_rgb[t][2] * light) / 16 - shade_offset);
-    return RGB15(r, g, b);
+    int l = clamp31((31 * face_light[f]) / 16 - shade_offset);
+    return RGB15(l, l, l);
 }
 
 static void build_chunk(int cx, int cz)
 {
     Chunk *c = &chunks[cx][cz];
-    uint32_t *p = &scratch[1];
     int quads = 0;
     int max_y = 0;
-
-    *p++ = FIFO_COMMAND_PACK(FIFO_BEGIN, FIFO_NOP, FIFO_NOP, FIFO_NOP);
-    *p++ = GL_QUADS;
 
     int x0 = cx * CHUNK_SIZE, z0 = cz * CHUNK_SIZE;
 
@@ -460,21 +546,26 @@ static void build_chunk(int cx, int cz)
                 if (quads >= MAX_CHUNK_QUADS)
                     goto done;
 
-                int16_t v[4][3];
+                PendingQuad *q = &pending[quads++];
+                q->tex = Textures_ForFace(t, true);
+                q->color = face_shade(FACE_TOP, (x + z) & 1);
                 for (int i = 0; i < 4; i++)
                 {
-                    v[i][0] = (lx + face_verts[FACE_TOP][i][0]) * BLOCK_SIZE;
-                    v[i][1] = (y + 1) * BLOCK_SIZE;
-                    v[i][2] = (lz + face_verts[FACE_TOP][i][2]) * BLOCK_SIZE;
+                    int vx = face_verts[FACE_TOP][i][0];
+                    int vz = face_verts[FACE_TOP][i][2];
+                    q->v[i][0] = (lx + vx) * BLOCK_SIZE;
+                    q->v[i][1] = (y + 1) * BLOCK_SIZE;
+                    q->v[i][2] = (lz + vz) * BLOCK_SIZE;
                     // L'eau est un peu plus basse que les autres blocs
                     if (t == BLOCK_WATER)
-                        v[i][1] -= BLOCK_SIZE / 8;
+                        q->v[i][1] -= BLOCK_SIZE / 8;
+                    q->uv[i][0] = vx * TEX_SIZE;
+                    q->uv[i][1] = vz * TEX_SIZE;
                 }
-                p = emit_quad(p, face_color(t, FACE_TOP, (x + z) & 1), v);
-                quads++;
             }
 
-            // Faces laterales : les blocs identiques empiles sont fusionnes.
+            // Faces laterales : les blocs identiques empiles sont fusionnes
+            // (la texture se repete sur la hauteur).
             for (int f = FACE_PX; f < FACE_COUNT; f++)
             {
                 int y = 0;
@@ -498,38 +589,63 @@ static void build_chunk(int cx, int cz)
                     if (quads >= MAX_CHUNK_QUADS)
                         goto done;
 
-                    int16_t v[4][3];
+                    PendingQuad *q = &pending[quads++];
+                    q->tex = Textures_ForFace(t, false);
+                    q->color = face_shade(f, 0);
                     for (int i = 0; i < 4; i++)
                     {
-                        v[i][0] = (lx + face_verts[f][i][0]) * BLOCK_SIZE;
-                        v[i][1] = (face_verts[f][i][1] ? y : y_start) * BLOCK_SIZE;
-                        v[i][2] = (lz + face_verts[f][i][2]) * BLOCK_SIZE;
+                        int vx = face_verts[f][i][0];
+                        int vy = face_verts[f][i][1];
+                        int vz = face_verts[f][i][2];
+                        q->v[i][0] = (lx + vx) * BLOCK_SIZE;
+                        q->v[i][1] = (vy ? y : y_start) * BLOCK_SIZE;
+                        q->v[i][2] = (lz + vz) * BLOCK_SIZE;
+                        // Horizontal : x ou z selon la face ; vertical : 0 en
+                        // haut de la pile
+                        int horiz = (f == FACE_PX || f == FACE_NX) ? vz : vx;
+                        q->uv[i][0] = horiz * TEX_SIZE;
+                        q->uv[i][1] = vy ? 0 : (y - y_start) * TEX_SIZE;
                     }
-                    p = emit_quad(p, face_color(t, f, 0), v);
-                    quads++;
                 }
             }
         }
     }
 
 done:
-    *p++ = FIFO_COMMAND_PACK(FIFO_END, FIFO_NOP, FIFO_NOP, FIFO_NOP);
-    scratch[0] = p - &scratch[1];
-
-    free(c->list);
-    c->list = NULL;
+    for (int t = 0; t < TEX_COUNT; t++)
+    {
+        free(c->list[t]);
+        c->list[t] = NULL;
+    }
     c->quads = quads;
     c->max_y = max_y;
     c->dirty = false;
 
-    if (quads > 0)
+    // Une display list par texture
+    for (int t = 0; t < TEX_COUNT; t++)
     {
+        uint32_t *p = &scratch[1];
+        int n = 0;
+
+        *p++ = FIFO_COMMAND_PACK(FIFO_BEGIN, FIFO_NOP, FIFO_NOP, FIFO_NOP);
+        *p++ = GL_QUADS;
+        for (int i = 0; i < quads; i++)
+        {
+            if (pending[i].tex != t)
+                continue;
+            p = emit_quad(p, &pending[i]);
+            n++;
+        }
+        *p++ = FIFO_COMMAND_PACK(FIFO_END, FIFO_NOP, FIFO_NOP, FIFO_NOP);
+        scratch[0] = p - &scratch[1];
+
+        if (n == 0)
+            continue;
+
         size_t bytes = (scratch[0] + 1) * sizeof(uint32_t);
-        c->list = malloc(bytes);
-        if (c->list != NULL)
-            memcpy(c->list, scratch, bytes);
-        else
-            c->quads = 0;
+        c->list[t] = malloc(bytes);
+        if (c->list[t] != NULL)
+            memcpy(c->list[t], scratch, bytes);
     }
 }
 
@@ -596,7 +712,7 @@ void World_Draw(const ViewInfo *view)
         for (int cz = 0; cz < CHUNKS_Z; cz++)
         {
             Chunk *c = &chunks[cx][cz];
-            if (c->list == NULL)
+            if (c->quads == 0)
                 continue;
 
             float mn[3] = { cx * CHUNK_SIZE, 0, cz * CHUNK_SIZE };
@@ -622,26 +738,47 @@ void World_Draw(const ViewInfo *view)
     }
 
     // Pas de lumiere materielle : la couleur de chaque face est deja calculee.
-    NE_PolyFormat(31, 0, 0, NE_CULL_BACK, 0);
+    NE_PolyFormat(31, 0, 0, NE_CULL_BACK, NE_FOG_ENABLE);
 
+    // Choix des chunks dans le budget, du plus proche au plus lointain
+    static int selected[CHUNKS_X * CHUNKS_Z];
+    int n_sel = 0;
     drawn_quads = 0;
-    drawn_chunks = 0;
     for (int i = 0; i < count; i++)
     {
         int cx = order[i] / CHUNKS_Z, cz = order[i] % CHUNKS_Z;
         Chunk *c = &chunks[cx][cz];
         if (drawn_quads + c->quads > QUAD_BUDGET)
             continue; // trop loin pour le budget : on essaie les suivants
-
-        glPushMatrix();
-        glTranslatef32(BLOCKS_TO_F32(cx * CHUNK_SIZE), 0,
-                       BLOCKS_TO_F32(cz * CHUNK_SIZE));
-        NE_DisplayListDrawDefault(c->list);
-        glPopMatrix(1);
-
+        selected[n_sel++] = order[i];
         drawn_quads += c->quads;
-        drawn_chunks++;
     }
+    drawn_chunks = n_sel;
+
+    // Une passe par texture
+    for (int t = 0; t < TEX_COUNT; t++)
+    {
+        bool used = false;
+        for (int i = 0; i < n_sel; i++)
+        {
+            Chunk *c = &chunks[selected[i] / CHUNKS_Z][selected[i] % CHUNKS_Z];
+            if (c->list[t] == NULL)
+                continue;
+            if (!used)
+            {
+                Textures_Use(t);
+                used = true;
+            }
+
+            int cx = selected[i] / CHUNKS_Z, cz = selected[i] % CHUNKS_Z;
+            glPushMatrix();
+            glTranslatef32(BLOCKS_TO_F32(cx * CHUNK_SIZE), 0,
+                           BLOCKS_TO_F32(cz * CHUNK_SIZE));
+            NE_DisplayListDrawDefault(c->list[t]);
+            glPopMatrix(1);
+        }
+    }
+    Textures_Use(TEX_COUNT); // pas de texture pour la suite
 }
 
 int World_GetDrawnQuads(void)
