@@ -4,6 +4,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
 
 // Taille du monde en blocs. X/Z = plan horizontal, Y = hauteur.
 #define WORLD_W 64
@@ -87,6 +88,10 @@ void World_Draw(const ViewInfo *view);
 // Statistiques du dernier dessin
 int World_GetDrawnQuads(void);
 int World_GetDrawnChunks(void);
+
+// Sauvegarde / chargement des blocs (renvoient false en cas d'erreur)
+bool World_Save(FILE *f);
+bool World_Load(FILE *f);
 
 // Nom et couleur (RGB15) d'un type de bloc, pour l'affichage
 const char *World_BlockName(BlockType type);

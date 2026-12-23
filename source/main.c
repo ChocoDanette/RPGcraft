@@ -10,6 +10,7 @@
 #include <NEMain.h>
 
 #include "camera.h"
+#include "save.h"
 #include "villager.h"
 #include "world.h"
 #include "zone.h"
@@ -188,15 +189,15 @@ static void print_help(void)
 {
     printf("\x1b[2J");
     printf("========= RPGcraft =========\n");
-    printf("Stylet: villageois=choisir\n");
-    printf("  terrain=ordre (bouton mode)\n");
+    printf("Stylet: villageois / ordre\n");
     printf("  fleche: aller / couper arbre\n");
     printf("  pioche: miner le bloc\n");
     printf("  bloc: construire (retoucher\n");
     printf("    le bouton = autre materiau)\n");
     printf("  glisser (pioche/bloc): zone\n");
     printf("Croix:vue L/R:tourner A/Y:zoom\n");
-    printf("X/B:incliner  START:monde\n");
+    printf("X/B:incliner  L+R:sauvegarder\n");
+    printf("START:nouveau monde\n");
     printf("SELECT:camera (tenir:annuler)");
 }
 
@@ -548,9 +549,29 @@ int main(int argc, char *argv[])
     game.material = 0;
 
     uint32_t seed = 2026;
-    new_world(&game, seed);
+
+    // Reprendre la partie sauvegardee sur la carte SD, s'il y en a une
+    bool loaded = false;
+    if (Save_Init() && Save_Read(&seed))
+    {
+        loaded = true;
+        Zones_Update();
+    }
+    if (!loaded)
+        new_world(&game, seed);
 
     print_help();
+
+    if (!Save_Available())
+        snprintf(message, sizeof(message), "Pas de carte SD : pas de sauvegarde");
+    else if (loaded)
+        snprintf(message, sizeof(message), "Partie chargee");
+    else
+        snprintf(message, sizeof(message), "Nouvelle partie");
+
+    // Sauvegarde automatique toutes les 2 minutes (60 images par seconde)
+    const int autosave_frames = 2 * 60 * 60;
+    int frames_since_save = 0;
 
     int frame = 0;
     zone_blocks = 0;
@@ -572,6 +593,21 @@ int main(int argc, char *argv[])
         }
         if (down & KEY_SELECT)
             Camera_Reset(&game.camera);
+
+        // L + R ensemble : sauvegarder tout de suite
+        bool save_now = (down & (KEY_L | KEY_R)) && (held & KEY_L) && (held & KEY_R);
+        if (Save_Available() && ++frames_since_save >= autosave_frames)
+            save_now = true;
+        if (save_now)
+        {
+            frames_since_save = 0;
+            if (!Save_Available())
+                snprintf(message, sizeof(message), "Pas de carte SD !");
+            else if (Save_Write(seed))
+                snprintf(message, sizeof(message), "Partie sauvegardee");
+            else
+                snprintf(message, sizeof(message), "Erreur de sauvegarde !");
+        }
 
         // SELECT maintenu une seconde : annuler tous les chantiers
         static int select_frames;

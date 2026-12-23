@@ -57,6 +57,28 @@ void Zones_Clear(void)
         zones[i].used = false;
 }
 
+bool Zones_Save(FILE *f)
+{
+    return fwrite(zones, sizeof(zones), 1, f) == 1;
+}
+
+bool Zones_Load(FILE *f)
+{
+    if (fread(zones, sizeof(zones), 1, f) != 1)
+    {
+        Zones_Clear();
+        return false;
+    }
+    for (int i = 0; i < MAX_ZONES; i++)
+    {
+        Zone *zn = &zones[i];
+        if (zn->x0 < 0 || zn->x1 >= WORLD_W || zn->z0 < 0 || zn->z1 >= WORLD_D
+            || zn->y < 0 || zn->y >= WORLD_H || zn->material >= BLOCK_COUNT)
+            zn->used = false;
+    }
+    return true;
+}
+
 int Zones_Count(void)
 {
     int n = 0;

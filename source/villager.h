@@ -3,6 +3,7 @@
 #define VILLAGER_H__
 
 #include <stdbool.h>
+#include <stdio.h>
 
 #include "world.h"
 
@@ -45,5 +46,10 @@ const char *Villagers_GetStatus(int index, int *progress);
 
 // Ressources recoltees (par type de bloc)
 int Villagers_GetStock(BlockType type);
+
+// Sauvegarde / chargement des villageois et du stock. Les travaux en cours
+// ne sont pas sauvegardes : les villageois reprennent les chantiers.
+bool Villagers_Save(FILE *f);
+bool Villagers_Load(FILE *f);
 
 #endif // VILLAGER_H__

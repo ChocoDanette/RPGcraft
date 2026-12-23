@@ -9,6 +9,7 @@
 #define ZONE_H__
 
 #include <stdbool.h>
+#include <stdio.h>
 
 #include "world.h"
 
@@ -45,6 +46,10 @@ int Zones_FindWork(int vx, int vz, bool (*claimed)(int x, int y, int z),
 
 // Retire les zones terminees. Renvoie le nombre de blocs restants.
 int Zones_Update(void);
+
+// Sauvegarde / chargement des chantiers
+bool Zones_Save(FILE *f);
+bool Zones_Load(FILE *f);
 
 // Nombre de zones en cours
 int Zones_Count(void);

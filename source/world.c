@@ -261,6 +261,53 @@ void World_SetBlock(int x, int y, int z, BlockType type)
     mark_dirty(x, z + 1);
 }
 
+// Les blocs sont lus et ecrits par petits morceaux qui passent par un tampon
+// separe : un gros fread()/fwrite() peut etre transfere directement par DMA
+// depuis/vers le tableau, ce qui pose des problemes de cache sur certaines
+// cartes (et dans certains emulateurs).
+#define IO_CHUNK 1000
+
+bool World_Save(FILE *f)
+{
+    static uint8_t buf[IO_CHUNK];
+    const uint8_t *src = &blocks[0][0][0];
+    size_t left = sizeof(blocks);
+    while (left > 0)
+    {
+        size_t n = left < IO_CHUNK ? left : IO_CHUNK;
+        memcpy(buf, src, n);
+        if (fwrite(buf, 1, n, f) != n)
+            return false;
+        src += n;
+        left -= n;
+    }
+    return true;
+}
+
+bool World_Load(FILE *f)
+{
+    static uint8_t buf[IO_CHUNK];
+    uint8_t *dst = &blocks[0][0][0];
+    size_t left = sizeof(blocks);
+    while (left > 0)
+    {
+        size_t n = left < IO_CHUNK ? left : IO_CHUNK;
+        if (fread(buf, 1, n, f) != n)
+            return false;
+        memcpy(dst, buf, n);
+        dst += n;
+        left -= n;
+    }
+    for (int x = 0; x < WORLD_W; x++)
+        for (int y = 0; y < WORLD_H; y++)
+            for (int z = 0; z < WORLD_D; z++)
+                if (blocks[x][y][z] >= BLOCK_COUNT)
+                    blocks[x][y][z] = BLOCK_AIR;
+    mark_all_dirty();
+    World_Update();
+    return true;
+}
+
 int World_GetHeight(int x, int z)
 {
     if (x < 0 || x >= WORLD_W || z < 0 || z >= WORLD_D)

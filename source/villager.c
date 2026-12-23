@@ -812,3 +812,67 @@ void Villagers_Draw(void)
         glPopMatrix(1);
     }
 }
+
+// ---------------------------------------------------------------------------
+// Sauvegarde
+// ---------------------------------------------------------------------------
+
+typedef struct {
+    uint8_t bx, bz;
+    uint16_t shirt;
+} SavedVillager;
+
+bool Villagers_Save(FILE *f)
+{
+    int32_t count = villager_count;
+    if (fwrite(&count, sizeof(count), 1, f) != 1)
+        return false;
+    for (int i = 0; i < villager_count; i++)
+    {
+        // Pendant un pas, on garde la case d'arrivee
+        SavedVillager sv = {
+            villagers[i].to_bx, villagers[i].to_bz, villagers[i].shirt
+        };
+        if (fwrite(&sv, sizeof(sv), 1, f) != 1)
+            return false;
+    }
+    int32_t s[BLOCK_COUNT];
+    for (int i = 0; i < BLOCK_COUNT; i++)
+        s[i] = stock[i];
+    return fwrite(s, sizeof(s), 1, f) == 1;
+}
+
+bool Villagers_Load(FILE *f)
+{
+    int32_t count;
+    if (fread(&count, sizeof(count), 1, f) != 1)
+        return false;
+    if (count < 0 || count > MAX_VILLAGERS)
+        return false;
+
+    selected = -1;
+    villager_count = 0;
+    for (int i = 0; i < count; i++)
+    {
+        SavedVillager sv;
+        if (fread(&sv, sizeof(sv), 1, f) != 1)
+            return false;
+        Villager *v = &villagers[villager_count++];
+        v->bx = v->to_bx = sv.bx % WORLD_W;
+        v->bz = v->to_bz = sv.bz % WORLD_D;
+        v->progress = 0;
+        v->wait = 30;
+        v->state = STATE_IDLE;
+        v->path.len = 0;
+        v->path_pos = 0;
+        v->job = JOB_NONE;
+        v->shirt = sv.shirt;
+    }
+
+    int32_t s[BLOCK_COUNT];
+    if (fread(s, sizeof(s), 1, f) != 1)
+        return false;
+    for (int i = 0; i < BLOCK_COUNT; i++)
+        stock[i] = s[i] < 0 ? 0 : s[i];
+    return true;
+}
