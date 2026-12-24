@@ -27,7 +27,7 @@ jobs:
 
       - name: Compiler
         run: |
-          make
+          make BUILD_ID=${{ github.run_number }}
           make -C updater
 
       - name: Publier le .nds
