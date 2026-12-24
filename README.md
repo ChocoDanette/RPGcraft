@@ -91,6 +91,35 @@ jeu automatiquement. Pour récupérer le fichier :
 3. en bas de la page, section **Artifacts**, télécharge `rpgcraft-…` ;
 4. c'est un `.zip` : extrais-le pour obtenir `rpgcraft.nds`.
 
+## Mettre à jour le jeu par Wi-Fi
+
+L'appli `rpgcraft-maj.nds` télécharge le dernier build sur la console, sans
+sortir la carte microSD.
+
+**Une seule fois** : copie `rpgcraft-maj.nds` (dans les *Artifacts*, ou dans la
+release [dernier-build](https://github.com/ChocoDanette/RPGcraft/releases/tag/dernier-build))
+à la racine de la microSD de la R4.
+
+**À chaque mise à jour** :
+
+1. sur GitHub, **Actions > Compilation du .nds > Run workflow**, choisis la
+   branche (`main` ou celle d'une pull request) et attends la coche verte ;
+2. sur la console, lance `rpgcraft-maj.nds` depuis le menu de la R4 ;
+3. à la fin, relance la R4 et ouvre `rpgcraft.nds`.
+
+Le jeu est installé à la racine de la carte (`rpgcraft.nds`) et remplace la
+version précédente. Le fichier est vérifié avant le remplacement : si le
+téléchargement échoue, l'ancien jeu reste en place. `rpgcraft.sav` n'est pas
+modifié.
+
+**Wi-Fi** : avec une R4, la 3DS fonctionne en mode DS, qui ne gère que les
+réseaux 2,4 GHz **sans mot de passe** ou WEP, pas WPA/WPA2. Le plus simple est
+un partage de connexion ouvert depuis un téléphone, le temps du
+téléchargement. L'appli propose la liste des réseaux ouverts et mémorise ton
+choix (`rpgcraft-maj.cfg`) ; pour un réseau WEP, enregistre-le d'abord dans les
+paramètres Internet de la console, rubrique connexions Nintendo DS. La liaison
+avec GitHub est chiffrée (HTTPS) : il faut que la date de la console soit juste.
+
 ## Tester
 
 1. **melonDS** : ouvre `rpgcraft.nds` avec *File > Open ROM*.
@@ -114,6 +143,7 @@ source/path.c       recherche de chemin (parcours en largeur) sur les colonnes
 source/zone.c       chantiers en zone (miner / construire un rectangle)
 source/textures.c   textures des blocs, générées au démarrage
 source/save.c       sauvegarde et chargement sur la carte SD
+updater/            appli de mise à jour par Wi-Fi (rpgcraft-maj.nds)
 ```
 
 Unités : un bloc mesure 0,5 unité 3D. La DS limite les coordonnées des sommets
