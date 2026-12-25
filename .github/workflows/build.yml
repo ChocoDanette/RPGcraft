@@ -26,22 +26,37 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Compiler
-        run: |
-          make BUILD_ID=${{ github.run_number }}
-          make -C updater
+        run: make BUILD_ID=${{ github.run_number }}
 
       - name: Publier le .nds
         uses: actions/upload-artifact@v4
         with:
           name: rpgcraft-${{ github.sha }}
-          path: |
-            rpgcraft.nds
-            updater/rpgcraft-maj.nds
+          path: rpgcraft.nds
+          if-no-files-found: error
+
+  updater:
+    runs-on: ubuntu-latest
+    # Version plus recente que pour le jeu : elle corrige des problemes de
+    # synchronisation dans la bibliotheque Wi-Fi.
+    container: skylyrac/blocksds:dev-v2.1.0
+    steps:
+      - name: Recuperer le code
+        uses: actions/checkout@v4
+
+      - name: Compiler
+        run: make -C updater
+
+      - name: Publier le .nds
+        uses: actions/upload-artifact@v4
+        with:
+          name: rpgcraft-maj-${{ github.sha }}
+          path: updater/rpgcraft-maj.nds
           if-no-files-found: error
 
   release:
     if: github.event_name == 'workflow_dispatch'
-    needs: build
+    needs: [build, updater]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -59,7 +74,8 @@ jobs:
       - name: Recuperer les .nds compiles
         uses: actions/download-artifact@v4
         with:
-          name: rpgcraft-${{ github.sha }}
+          pattern: rpgcraft-*
+          merge-multiple: true
           path: nds
 
       - name: Publier pour la console
@@ -71,7 +87,7 @@ jobs:
               gh release create dernier-build --title "Dernier build" --notes "$notes"
           fi
           gh release upload dernier-build --clobber \
-              nds/rpgcraft.nds nds/updater/rpgcraft-maj.nds
+              nds/rpgcraft.nds nds/rpgcraft-maj.nds
 
       # Si GitHub change d'autorite de certification, l'appli refusera de
       # telecharger : il faut alors completer updater/certs/racines.bin et

@@ -15,8 +15,8 @@ GAME_AUTHOR	:= ChocoDanette
 SOURCEDIRS	:= source
 BINDIRS		:= certs
 
-# Coeur ARM7 avec le Wi-Fi
-ARM7ELF		:= $(BLOCKSDS)/sys/arm7/main_core/arm7_dswifi.elf
+# Coeur ARM7 avec le Wi-Fi. La version "debug" affiche un journal a l'ecran.
+ARM7ELF		:= $(BLOCKSDS)/sys/arm7/main_core/arm7_dswifi_debug.elf
 
 LIBS		:= -ldswifi9 -lnds9 -lcurl -lmbedtls -lmbedx509 -lmbedcrypto -lz
 LIBDIRS		:= $(BLOCKSDS)/libs/dswifi \

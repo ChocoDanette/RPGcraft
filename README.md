@@ -126,6 +126,10 @@ choix (`rpgcraft-maj.cfg`) ; pour un réseau WEP, enregistre-le d'abord dans les
 paramètres Internet de la console, rubrique connexions Nintendo DS. La liaison
 avec GitHub est chiffrée (HTTPS) : il faut que la date de la console soit juste.
 
+Si la connexion échoue, l'appli réessaie trois fois et indique l'étape qui
+bloque. L'écran du haut montre le journal de la puce Wi-Fi, utile pour
+comprendre le problème.
+
 ## Tester
 
 1. **melonDS** : ouvre `rpgcraft.nds` avec *File > Open ROM*.
