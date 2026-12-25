@@ -53,6 +53,12 @@ des villageois.
   suite avec **L + R**. Pour recommencer à zéro : START (nouveau monde) ou
   supprimer `rpgcraft.sav` de la carte.
 - Les villageois qui n'ont pas d'ordre se promènent.
+- **Cycle jour / nuit** : la lumière et le ciel changent avec l'heure (environ
+  5 minutes de jour et 1 minute 30 de nuit). De 21 h à 6 h, les villageois
+  finissent ce qu'ils font puis dorment sur place, et les chantiers attendent.
+  Un villageois choisi au stylet se réveille et obéit normalement. L'heure est
+  gardée dans la sauvegarde.
+- Le **numéro du build** s'affiche sur l'écran du haut, à côté de la graine.
 
 ## Compiler (Windows)
 
@@ -120,6 +126,10 @@ choix (`rpgcraft-maj.cfg`) ; pour un réseau WEP, enregistre-le d'abord dans les
 paramètres Internet de la console, rubrique connexions Nintendo DS. La liaison
 avec GitHub est chiffrée (HTTPS) : il faut que la date de la console soit juste.
 
+Si la connexion échoue, l'appli réessaie trois fois et indique l'étape qui
+bloque. L'écran du haut montre le journal de la puce Wi-Fi, utile pour
+comprendre le problème.
+
 ## Tester
 
 1. **melonDS** : ouvre `rpgcraft.nds` avec *File > Open ROM*.
@@ -141,6 +151,7 @@ source/camera.c     caméra orbitale
 source/villager.c   villageois (sélection, ordres, déplacements)
 source/path.c       recherche de chemin (parcours en largeur) sur les colonnes
 source/zone.c       chantiers en zone (miner / construire un rectangle)
+source/daynight.c   heure, lumière et couleur du ciel
 source/textures.c   textures des blocs, générées au démarrage
 source/save.c       sauvegarde et chargement sur la carte SD
 updater/            appli de mise à jour par Wi-Fi (rpgcraft-maj.nds)
@@ -152,6 +163,6 @@ chunk est placé dans le monde par une translation.
 
 ## Prochaines étapes
 
-1. Cycle jour / nuit et besoins des villageois (manger, dormir).
+1. Faim des villageois et nourriture.
 2. Monde plus grand découpé en régions chargées depuis la carte SD.
 3. Sons et musique (maxmod).

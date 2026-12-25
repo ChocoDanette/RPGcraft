@@ -77,7 +77,11 @@ int main(int argc, char *argv[])
            "  de GitHub a la racine de la\n"
            "  carte : rpgcraft.nds\n\n"
            "  Ta sauvegarde n'est pas\n"
-           "  modifiee.\n");
+           "  modifiee.\n\n"
+           "Journal Wi-Fi :\n");
+    // Le coeur ARM7 gere la puce Wi-Fi : sa version "debug" ecrit ici le
+    // detail des echanges avec le point d'acces.
+    consoleArm7Setup(&top, 1024);
 
     consoleSelect(&bottom);
     if (!fatInitDefault())
