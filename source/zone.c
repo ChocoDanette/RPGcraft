@@ -102,6 +102,8 @@ static bool build_target(const Zone *zn, int x, int y, int z)
 {
     if (y != zn->y)
         return false;
+    if (zn->material == BLOCK_BUSH_EMPTY)
+        return World_CanPlant(x, y, z); // les autres cases sont ignorees
     BlockType t = World_GetBlock(x, y, z);
     return t == BLOCK_AIR || t == BLOCK_WATER;
 }

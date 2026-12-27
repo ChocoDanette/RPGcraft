@@ -25,7 +25,7 @@
 #define SAVE_PATH    SAVE_DIR "/rpgcraft.sav"
 #define SAVE_TMP     SAVE_DIR "/rpgcraft.tmp"
 #define SAVE_MAGIC   "RPGC"
-#define SAVE_VERSION 1
+#define SAVE_VERSION 2 // 2 : faim des villageois et buissons
 
 typedef struct {
     char magic[4];

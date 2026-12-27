@@ -27,7 +27,7 @@ typedef enum {
 
 // Materiaux qu'on peut poser (toucher a nouveau le bouton pour changer)
 static const BlockType build_materials[] = {
-    BLOCK_PLANKS, BLOCK_STONE, BLOCK_DIRT, BLOCK_SAND,
+    BLOCK_PLANKS, BLOCK_STONE, BLOCK_DIRT, BLOCK_SAND, BLOCK_BUSH_EMPTY,
 };
 #define NUM_MATERIALS (int)(sizeof(build_materials) / sizeof(build_materials[0]))
 
@@ -205,7 +205,7 @@ static void print_help(void)
     printf("\x1b[2J");
     printf("========= RPGcraft =========\n");
     printf("Stylet: villageois / ordre\n");
-    printf("  fleche: aller / couper arbre\n");
+    printf("  fleche: aller/couper/cueillir\n");
     printf("  pioche: miner le bloc\n");
     printf("  bloc: construire (retoucher\n");
     printf("    le bouton = autre materiau)\n");
@@ -356,6 +356,11 @@ static void handle_tap(Game *game, const TouchHit *h)
         ok = Villagers_Chop(sel, h->bx, h->by, h->bz);
         what = "va couper l'arbre";
     }
+    else if (block == BLOCK_BUSH && game->mode == MODE_GO)
+    {
+        ok = Villagers_Gather(sel, h->bx, h->by, h->bz);
+        what = "va cueillir";
+    }
     else if (game->mode == MODE_MINE)
     {
         ok = Villagers_Mine(sel, h->bx, h->by, h->bz);
@@ -499,15 +504,22 @@ static void print_status(const Game *game, uint32_t seed)
         const char *status = Villagers_GetStatus(sel, &progress);
         char line[40];
         if (progress >= 0)
-            snprintf(line, sizeof(line), "Choisi: n.%d, %s %d%%", sel + 1,
-                     status, progress);
+            snprintf(line, sizeof(line), "N.%d %s %d%%, ventre %d%%", sel + 1,
+                     status, progress, Villagers_GetFood(sel));
         else
-            snprintf(line, sizeof(line), "Choisi: n.%d, %s", sel + 1, status);
+            snprintf(line, sizeof(line), "N.%d %s, ventre %d%%", sel + 1,
+                     status, Villagers_GetFood(sel));
         printf("%-32.32s", line);
     }
     else
     {
-        printf("%-32.32s", "Choisi: aucun");
+        int hungry = Villagers_CountHungry();
+        char line[40];
+        if (hungry > 0)
+            snprintf(line, sizeof(line), "Choisi: aucun (%d ont faim)", hungry);
+        else
+            snprintf(line, sizeof(line), "Choisi: aucun");
+        printf("%-32.32s", line);
     }
 
     printf("\x1b[13;0H--------- Ressources ---------");
@@ -515,8 +527,8 @@ static void print_status(const Game *game, uint32_t seed)
            Villagers_GetStock(BLOCK_DIRT));
     printf("\x1b[15;0HPierre %-4d  Sable  %-4d       ",
            Villagers_GetStock(BLOCK_STONE), Villagers_GetStock(BLOCK_SAND));
-    printf("\x1b[16;0HNeige  %-4d                    ",
-           Villagers_GetStock(BLOCK_SNOW));
+    printf("\x1b[16;0HNeige  %-4d  Baies  %-4d       ",
+           Villagers_GetStock(BLOCK_SNOW), Villagers_GetStock(BLOCK_BUSH));
     {
         int day, hour, minute;
         DayNight_GetTime(&day, &hour, &minute);
@@ -653,6 +665,7 @@ int main(int argc, char *argv[])
         update_sky(game.camera.distance);
         DayNight_ApplyLight();
         Villagers_Update();
+        World_GrowBushes();
         zone_blocks = Zones_Update();
         World_Update(); // reconstruit les chunks modifies
 

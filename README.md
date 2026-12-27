@@ -58,6 +58,16 @@ des villageois.
   finissent ce qu'ils font puis dorment sur place, et les chantiers attendent.
   Un villageois choisi au stylet se réveille et obéit normalement. L'heure est
   gardée dans la sauvegarde.
+- **Faim et nourriture** : le ventre des villageois se vide en un jour et demi
+  environ. Quand ils ont faim (une baie apparaît au-dessus de leur tête), ils
+  mangent une baie du stock, ou vont en cueillir. À zéro, ils marchent et
+  travaillent deux fois moins vite, mais ils ne meurent pas.
+  - Les **buissons à baies** donnent 2 baies, puis repoussent en un jour et
+    demi en moyenne. Sans autre travail, les villageois cueillent jusqu'à avoir
+    12 baies d'avance ; on peut aussi envoyer un villageois choisi avec la
+    flèche.
+  - Pour **planter**, choisis « buisson » avec le bouton bloc : cela coûte une
+    baie, sur l'herbe ou la terre. Glisser le stylet plante tout un champ.
 - Le **numéro du build** s'affiche sur l'écran du haut, à côté de la graine.
 
 ## Compiler (Windows)
@@ -165,6 +175,5 @@ chunk est placé dans le monde par une translation.
 
 ## Prochaines étapes
 
-1. Faim des villageois et nourriture.
+1. Sons et musique (maxmod).
 2. Monde plus grand découpé en régions chargées depuis la carte SD.
-3. Sons et musique (maxmod).
