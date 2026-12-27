@@ -1,7 +1,7 @@
 // RPGcraft - sauvegarde sur la carte SD
 //
-// Le fichier "rpgcraft.sav" est ecrit a la racine de la carte SD (celle de
-// la R4, ou celle de la DSi/3DS en mode DSi). Il contient :
+// Le fichier "rpgcraft.sav" est ecrit dans le dossier /Games de la carte SD, a
+// cote du jeu. Il contient :
 //   - un en-tete (signature, version, graine du monde) ;
 //   - tous les blocs du monde ;
 //   - les villageois et le stock de ressources ;
@@ -10,6 +10,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #include <fat.h>
 #include <nds.h>
@@ -20,8 +21,12 @@
 #include "world.h"
 #include "zone.h"
 
-#define SAVE_PATH    "fat:/rpgcraft.sav"
-#define SAVE_TMP     "fat:/rpgcraft.tmp"
+#define SAVE_DIR     "fat:/Games"
+#define SAVE_PATH    SAVE_DIR "/rpgcraft.sav"
+#define SAVE_TMP     SAVE_DIR "/rpgcraft.tmp"
+// Les premieres versions sauvegardaient a la racine de la carte
+#define SAVE_ROOT    "fat:/rpgcraft.sav"
+#define SAVE_BACKUP  SAVE_DIR "/rpgcraft.bak"
 #define SAVE_MAGIC   "RPGC"
 #define SAVE_VERSION 1
 
@@ -37,6 +42,8 @@ static bool sd_ok;
 bool Save_Init(void)
 {
     sd_ok = fatInitDefault();
+    if (sd_ok)
+        mkdir(SAVE_DIR, 0777); // sans effet s'il existe
     return sd_ok;
 }
 
@@ -81,12 +88,9 @@ bool Save_Write(uint32_t seed)
     return rename(SAVE_TMP, SAVE_PATH) == 0;
 }
 
-bool Save_Read(uint32_t *seed)
+static bool read_save(const char *path, uint32_t *seed)
 {
-    if (!sd_ok)
-        return false;
-
-    FILE *f = fopen(SAVE_PATH, "rb");
+    FILE *f = fopen(path, "rb");
     if (f == NULL)
         return false;
 
@@ -109,4 +113,23 @@ bool Save_Read(uint32_t *seed)
     }
     fclose(f);
     return ok;
+}
+
+bool Save_Read(uint32_t *seed)
+{
+    if (!sd_ok)
+        return false;
+
+    // Une partie a la racine vient d'une ancienne version : c'est la plus
+    // recente. On la reecrit dans /Games et on garde l'original en secours.
+    if (read_save(SAVE_ROOT, seed))
+    {
+        if (Save_Write(*seed))
+        {
+            remove(SAVE_BACKUP);
+            rename(SAVE_ROOT, SAVE_BACKUP);
+        }
+        return true;
+    }
+    return read_save(SAVE_PATH, seed);
 }

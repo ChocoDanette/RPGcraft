@@ -19,7 +19,7 @@
 #include "racines_bin.h"
 
 // Release a adresse fixe, mise a jour par .github/workflows/build.yml
-#define GAME_URL "https://github.com/ChocoDanette/RPGcraft/releases/download/dernier-build/rpgcraft.nds"
+#define RELEASE_URL "https://github.com/ChocoDanette/RPGcraft/releases/download/console/"
 
 #define WIFI_CFG        "fat:/rpgcraft-maj.cfg"
 #define CONNECT_FRAMES  (25 * 60)
@@ -39,8 +39,14 @@ bool Net_Init(void)
     return Wifi_InitDefault(INIT_ONLY | WIFI_ATTEMPT_DSI_MODE);
 }
 
+// Garde entre les telechargements : les connexions HTTPS deja ouvertes
+// resservent, ce qui evite de refaire leur negociation, tres lente ici.
+static CURL *curl;
+
 void Net_Stop(void)
 {
+    curl_easy_cleanup(curl);
+    curl = NULL;
     Wifi_DisconnectAP();
     Wifi_DisableWifi();
 }
@@ -270,6 +276,7 @@ bool Net_Connect(void)
 // --------------
 
 typedef struct {
+    const char *name;
     const char *path;
     FILE *file;
     uint32_t crc;
@@ -327,7 +334,8 @@ static int download_thread(void *arg)
         return 0;
     }
 
-    CURL *curl = curl_easy_init();
+    if (curl == NULL)
+        curl = curl_easy_init();
     if (curl == NULL)
     {
         fclose(job->file);
@@ -342,7 +350,9 @@ static int download_thread(void *arg)
     };
     curl_easy_setopt(curl, CURLOPT_CAINFO_BLOB, &roots);
 
-    curl_easy_setopt(curl, CURLOPT_URL, GAME_URL);
+    char url[160];
+    snprintf(url, sizeof(url), RELEASE_URL "%s", job->name);
+    curl_easy_setopt(curl, CURLOPT_URL, url);
     curl_easy_setopt(curl, CURLOPT_USERAGENT, "RPGcraft-maj");
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 5L);
@@ -360,7 +370,6 @@ static int download_thread(void *arg)
     CURLcode res = curl_easy_perform(curl);
     long http = 0;
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &http);
-    curl_easy_cleanup(curl);
 
     if (fclose(job->file) != 0 && res == CURLE_OK)
         res = CURLE_WRITE_ERROR;
@@ -372,9 +381,10 @@ static int download_thread(void *arg)
     return 0;
 }
 
-bool Net_Download(const char *path, uint32_t *crc, char *err, size_t err_size)
+bool Net_Download(const char *file, const char *path, uint32_t *crc,
+                  char *err, size_t err_size)
 {
-    Job job = { .path = path, .err = err, .err_size = err_size, .ok = false };
+    Job job = { .name = file, .path = path, .err = err, .err_size = err_size };
 
     cothread_t t = cothread_create(download_thread, &job, DOWNLOAD_STACK, 0);
     if (t < 0)

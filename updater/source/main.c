@@ -1,12 +1,13 @@
 // RPGcraft - appli de mise a jour par Wi-Fi
 //
 // Se connecte a Internet, telecharge le dernier rpgcraft.nds publie sur GitHub
-// et remplace celui de la carte SD. Deroulement :
+// et remplace celui du dossier /Games de la carte SD. Deroulement :
 //   1. connexion au Wi-Fi (reseau memorise, puis reglages DS, puis liste) ;
 //   2. telechargement en HTTPS dans un fichier temporaire ;
 //   3. verification du fichier, relu depuis la carte ;
 //   4. remplacement. L'ancien jeu n'est touche qu'a cette derniere etape, et
-//      la sauvegarde rpgcraft.sav ne l'est jamais.
+//      la sauvegarde rpgcraft.sav ne l'est jamais ;
+//   5. si une version plus recente de l'appli existe, elle s'installe aussi.
 
 #include <stdio.h>
 #include <string.h>
@@ -16,6 +17,9 @@
 
 #include "install.h"
 #include "net.h"
+
+#define GAME "rpgcraft"
+#define APP  "rpgcraft-maj"
 
 static PrintConsole top, bottom;
 
@@ -31,10 +35,62 @@ static void quit(void)
     }
 }
 
-static bool update(void)
+// Telecharge <name>.nds et l'installe dans /Games.
+static bool fetch(const char *name)
+{
+    char file[32], msg[160];
+    uint32_t crc;
+
+    snprintf(file, sizeof(file), "%s.nds", name);
+    if (!Net_Download(file, INSTALL_TMP, &crc, msg, sizeof(msg)))
+    {
+        remove(INSTALL_TMP);
+        printf("\n\nEchec du telechargement :\n%s\n", msg);
+        return false;
+    }
+
+    printf("\nInstallation de %s\n", file);
+    if (!Install_Apply(name, crc, msg, sizeof(msg)))
+    {
+        remove(INSTALL_TMP);
+        printf("\nEchec : %s\n", msg);
+        return false;
+    }
+    Install_RemoveRootCopy(name);
+    return true;
+}
+
+// Met a jour l'appli elle-meme si celle de la carte n'est pas la derniere. La
+// release contient son CRC32, pour ne pas la telecharger a chaque fois.
+static void update_app(void)
 {
     char msg[160];
-    uint32_t crc;
+    uint32_t crc, latest = 0, installed;
+
+    printf("\nVerification de l'appli...\n");
+    bool ok = Net_Download(APP ".crc", INSTALL_TMP, &crc, msg, sizeof(msg));
+    if (ok)
+    {
+        FILE *f = fopen(INSTALL_TMP, "r");
+        ok = f != NULL && fscanf(f, "%8lx", &latest) == 1;
+        if (f != NULL)
+            fclose(f);
+    }
+    remove(INSTALL_TMP);
+
+    if (ok && Install_FileCrc(GAMES_DIR "/" APP ".nds", &installed)
+        && installed == latest)
+        Install_RemoveRootCopy(APP);
+    else if (ok)
+        ok = fetch(APP);
+
+    // Ce n'est pas grave : le jeu, lui, est deja a jour
+    if (!ok)
+        printf("L'appli n'a pas ete mise a jour.\n");
+}
+
+static bool update(void)
+{
 
     consoleSelect(&bottom);
     consoleClear();
@@ -42,21 +98,7 @@ static bool update(void)
         return false;
 
     printf("\nConnexion a GitHub...\n(peut prendre une minute)\n\n");
-    if (!Net_Download(INSTALL_TMP, &crc, msg, sizeof(msg)))
-    {
-        remove(INSTALL_TMP);
-        printf("\n\nEchec du telechargement :\n%s\n", msg);
-        return false;
-    }
-
-    printf("\n\nVerification et installation...\n");
-    if (!Install_Apply(crc, msg, sizeof(msg)))
-    {
-        remove(INSTALL_TMP);
-        printf("\nEchec : %s\n", msg);
-        return false;
-    }
-    return true;
+    return fetch(GAME);
 }
 
 int main(int argc, char *argv[])
@@ -74,8 +116,8 @@ int main(int argc, char *argv[])
     printf("\n  RPGcraft - Mise a jour\n"
            "  ----------------------\n\n"
            "  Installe le dernier build\n"
-           "  de GitHub a la racine de la\n"
-           "  carte : rpgcraft.nds\n\n"
+           "  de GitHub dans la carte SD :\n"
+           "  /Games/rpgcraft.nds\n\n"
            "  Ta sauvegarde n'est pas\n"
            "  modifiee.\n\n"
            "Journal Wi-Fi :\n");
@@ -89,7 +131,9 @@ int main(int argc, char *argv[])
         printf("Carte SD illisible.\n");
         quit();
     }
-    Install_Recover();
+    Install_Init();
+    Install_Recover(GAME);
+    Install_Recover(APP);
 
     if (!Net_Init())
     {
@@ -112,8 +156,10 @@ int main(int argc, char *argv[])
         }
     }
 
+    update_app();
+
     printf("\nMise a jour terminee !\n\n"
-           "Relance la R4 et choisis\nrpgcraft.nds.\n");
+           "Relance la R4 et choisis\nrpgcraft.nds dans /Games.\n");
     Net_Stop();
     quit();
     return 0;

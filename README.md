@@ -47,7 +47,7 @@ des villageois.
   par le jeu : pas de fichier image à gérer.
 - Un **brouillard** couleur ciel cache le bord de la zone affichée ; il suit
   le zoom.
-- **Sauvegarde sur la carte SD** (`rpgcraft.sav` à la racine) : le monde, les
+- **Sauvegarde sur la carte SD** (`/Games/rpgcraft.sav`) : le monde, les
   villageois, le stock et les chantiers. La partie est rechargée au
   démarrage, sauvegardée automatiquement toutes les 2 minutes, et tout de
   suite avec **L + R**. Pour recommencer à zéro : START (nouveau monde) ou
@@ -103,8 +103,9 @@ L'appli `rpgcraft-maj.nds` télécharge le dernier build sur la console, sans
 sortir la carte microSD.
 
 **Une seule fois** : copie `rpgcraft-maj.nds` (dans les *Artifacts*, ou dans la
-release [dernier-build](https://github.com/ChocoDanette/RPGcraft/releases/tag/dernier-build))
-à la racine de la microSD de la R4.
+release [console](https://github.com/ChocoDanette/RPGcraft/releases/tag/console))
+dans le dossier `/Games` de la microSD de la R4. Ensuite, elle se met à jour
+toute seule.
 
 **À chaque mise à jour** :
 
@@ -113,7 +114,7 @@ release [dernier-build](https://github.com/ChocoDanette/RPGcraft/releases/tag/de
 2. sur la console, lance `rpgcraft-maj.nds` depuis le menu de la R4 ;
 3. à la fin, relance la R4 et ouvre `rpgcraft.nds`.
 
-Le jeu est installé à la racine de la carte (`rpgcraft.nds`) et remplace la
+Le jeu est installé dans `/Games` (`rpgcraft.nds`) et remplace la
 version précédente. Le fichier est vérifié avant le remplacement : si le
 téléchargement échoue, l'ancien jeu reste en place. `rpgcraft.sav` n'est pas
 modifié.
@@ -135,7 +136,7 @@ comprendre le problème.
 1. **melonDS** : ouvre `rpgcraft.nds` avec *File > Open ROM*.
 2. **Sur la 3DS avec la R4** :
    - éteins la console et retire la carte microSD de la R4 ;
-   - copie `rpgcraft.nds` sur la microSD (à la racine ou dans un dossier) ;
+   - copie `rpgcraft.nds` dans le dossier `/Games` de la microSD ;
    - remets la microSD dans la R4, la R4 dans la 3DS, et lance la carte
      depuis le menu de la 3DS ;
    - choisis `rpgcraft.nds` dans le menu de la R4.
