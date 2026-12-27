@@ -47,12 +47,18 @@ des villageois.
   par le jeu : pas de fichier image à gérer.
 - Un **brouillard** couleur ciel cache le bord de la zone affichée ; il suit
   le zoom.
-- **Sauvegarde sur la carte SD** (`rpgcraft.sav` à la racine) : le monde, les
+- **Sauvegarde sur la carte SD** (`/Games/rpgcraft.sav`) : le monde, les
   villageois, le stock et les chantiers. La partie est rechargée au
   démarrage, sauvegardée automatiquement toutes les 2 minutes, et tout de
   suite avec **L + R**. Pour recommencer à zéro : START (nouveau monde) ou
   supprimer `rpgcraft.sav` de la carte.
 - Les villageois qui n'ont pas d'ordre se promènent.
+- **Cycle jour / nuit** : la lumière et le ciel changent avec l'heure (environ
+  5 minutes de jour et 1 minute 30 de nuit). De 21 h à 6 h, les villageois
+  finissent ce qu'ils font puis dorment sur place, et les chantiers attendent.
+  Un villageois choisi au stylet se réveille et obéit normalement. L'heure est
+  gardée dans la sauvegarde.
+- Le **numéro du build** s'affiche sur l'écran du haut, à côté de la graine.
 
 ## Compiler (Windows)
 
@@ -97,8 +103,9 @@ L'appli `rpgcraft-maj.nds` télécharge le dernier build sur la console, sans
 sortir la carte microSD.
 
 **Une seule fois** : copie `rpgcraft-maj.nds` (dans les *Artifacts*, ou dans la
-release [dernier-build](https://github.com/ChocoDanette/RPGcraft/releases/tag/dernier-build))
-à la racine de la microSD de la R4.
+release [console](https://github.com/ChocoDanette/RPGcraft/releases/tag/console))
+dans le dossier `/Games` de la microSD de la R4. Ensuite, elle se met à jour
+toute seule.
 
 **À chaque mise à jour** :
 
@@ -107,10 +114,11 @@ release [dernier-build](https://github.com/ChocoDanette/RPGcraft/releases/tag/de
 2. sur la console, lance `rpgcraft-maj.nds` depuis le menu de la R4 ;
 3. à la fin, relance la R4 et ouvre `rpgcraft.nds`.
 
-Le jeu est installé à la racine de la carte (`rpgcraft.nds`) et remplace la
+Le jeu est installé dans `/Games` (`rpgcraft.nds`) et remplace la
 version précédente. Le fichier est vérifié avant le remplacement : si le
-téléchargement échoue, l'ancien jeu reste en place. `rpgcraft.sav` n'est pas
-modifié.
+téléchargement échoue, l'ancien jeu et la partie restent en place. Après une
+mise à jour, `rpgcraft.sav` est supprimé et la partie repart de zéro. Si le jeu
+était déjà à jour, la partie est conservée.
 
 **Wi-Fi** : avec une R4, la 3DS fonctionne en mode DS, qui ne gère que les
 réseaux 2,4 GHz **sans mot de passe** ou WEP, pas WPA/WPA2. Le plus simple est
@@ -120,12 +128,16 @@ choix (`rpgcraft-maj.cfg`) ; pour un réseau WEP, enregistre-le d'abord dans les
 paramètres Internet de la console, rubrique connexions Nintendo DS. La liaison
 avec GitHub est chiffrée (HTTPS) : il faut que la date de la console soit juste.
 
+Si la connexion échoue, l'appli réessaie trois fois et indique l'étape qui
+bloque. L'écran du haut montre le journal de la puce Wi-Fi, utile pour
+comprendre le problème.
+
 ## Tester
 
 1. **melonDS** : ouvre `rpgcraft.nds` avec *File > Open ROM*.
 2. **Sur la 3DS avec la R4** :
    - éteins la console et retire la carte microSD de la R4 ;
-   - copie `rpgcraft.nds` sur la microSD (à la racine ou dans un dossier) ;
+   - copie `rpgcraft.nds` dans le dossier `/Games` de la microSD ;
    - remets la microSD dans la R4, la R4 dans la 3DS, et lance la carte
      depuis le menu de la 3DS ;
    - choisis `rpgcraft.nds` dans le menu de la R4.
@@ -141,6 +153,7 @@ source/camera.c     caméra orbitale
 source/villager.c   villageois (sélection, ordres, déplacements)
 source/path.c       recherche de chemin (parcours en largeur) sur les colonnes
 source/zone.c       chantiers en zone (miner / construire un rectangle)
+source/daynight.c   heure, lumière et couleur du ciel
 source/textures.c   textures des blocs, générées au démarrage
 source/save.c       sauvegarde et chargement sur la carte SD
 updater/            appli de mise à jour par Wi-Fi (rpgcraft-maj.nds)
@@ -152,6 +165,6 @@ chunk est placé dans le monde par une translation.
 
 ## Prochaines étapes
 
-1. Cycle jour / nuit et besoins des villageois (manger, dormir).
+1. Faim des villageois et nourriture.
 2. Monde plus grand découpé en régions chargées depuis la carte SD.
 3. Sons et musique (maxmod).

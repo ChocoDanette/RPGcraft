@@ -1,25 +1,29 @@
 // RPGcraft - sauvegarde sur la carte SD
 //
-// Le fichier "rpgcraft.sav" est ecrit a la racine de la carte SD (celle de
-// la R4, ou celle de la DSi/3DS en mode DSi). Il contient :
+// Le fichier "rpgcraft.sav" est ecrit dans le dossier /Games de la carte SD, a
+// cote du jeu. Il contient :
 //   - un en-tete (signature, version, graine du monde) ;
 //   - tous les blocs du monde ;
 //   - les villageois et le stock de ressources ;
-//   - les chantiers en cours.
+//   - les chantiers en cours ;
+//   - l'heure (absente des sauvegardes plus anciennes).
 
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #include <fat.h>
 #include <nds.h>
 
+#include "daynight.h"
 #include "save.h"
 #include "villager.h"
 #include "world.h"
 #include "zone.h"
 
-#define SAVE_PATH    "fat:/rpgcraft.sav"
-#define SAVE_TMP     "fat:/rpgcraft.tmp"
+#define SAVE_DIR     "fat:/Games"
+#define SAVE_PATH    SAVE_DIR "/rpgcraft.sav"
+#define SAVE_TMP     SAVE_DIR "/rpgcraft.tmp"
 #define SAVE_MAGIC   "RPGC"
 #define SAVE_VERSION 1
 
@@ -35,6 +39,8 @@ static bool sd_ok;
 bool Save_Init(void)
 {
     sd_ok = fatInitDefault();
+    if (sd_ok)
+        mkdir(SAVE_DIR, 0777); // sans effet s'il existe
     return sd_ok;
 }
 
@@ -66,7 +72,8 @@ bool Save_Write(uint32_t seed)
     bool ok = fwrite(&h, sizeof(h), 1, f) == 1
               && World_Save(f)
               && Villagers_Save(f)
-              && Zones_Save(f);
+              && Zones_Save(f)
+              && DayNight_Save(f);
     ok = (fclose(f) == 0) && ok;
     if (!ok)
     {
@@ -97,7 +104,11 @@ bool Save_Read(uint32_t *seed)
     {
         ok = World_Load(f) && Villagers_Load(f);
         if (ok)
-            Zones_Load(f); // facultatif
+        {
+            // Facultatifs
+            Zones_Load(f);
+            DayNight_Load(f);
+        }
         *seed = h.seed;
     }
     fclose(f);

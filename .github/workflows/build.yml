@@ -2,7 +2,7 @@
 # dans l'onglet "Actions" (section "Artifacts" de chaque execution).
 #
 # Lance a la main (Actions > Compilation du .nds > Run workflow), il publie en
-# plus le jeu dans la release "dernier-build". Son adresse ne change jamais :
+# plus le jeu dans la release "console". Son adresse ne change jamais :
 # c'est la que l'appli de mise a jour (updater/) le telecharge.
 name: Compilation du .nds
 
@@ -26,26 +26,41 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Compiler
-        run: |
-          make
-          make -C updater
+        run: make BUILD_ID=${{ github.run_number }}
 
       - name: Publier le .nds
         uses: actions/upload-artifact@v4
         with:
           name: rpgcraft-${{ github.sha }}
-          path: |
-            rpgcraft.nds
-            updater/rpgcraft-maj.nds
+          path: rpgcraft.nds
+          if-no-files-found: error
+
+  updater:
+    runs-on: ubuntu-latest
+    # Version plus recente que pour le jeu : elle corrige des problemes de
+    # synchronisation dans la bibliotheque Wi-Fi.
+    container: skylyrac/blocksds:dev-v2.1.0
+    steps:
+      - name: Recuperer le code
+        uses: actions/checkout@v4
+
+      - name: Compiler
+        run: make -C updater
+
+      - name: Publier le .nds
+        uses: actions/upload-artifact@v4
+        with:
+          name: rpgcraft-maj-${{ github.sha }}
+          path: updater/rpgcraft-maj.nds
           if-no-files-found: error
 
   release:
     if: github.event_name == 'workflow_dispatch'
-    needs: build
+    needs: [build, updater]
     runs-on: ubuntu-latest
     permissions:
       contents: write
-    concurrency: dernier-build
+    concurrency: console
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -59,19 +74,36 @@ jobs:
       - name: Recuperer les .nds compiles
         uses: actions/download-artifact@v4
         with:
-          name: rpgcraft-${{ github.sha }}
+          pattern: rpgcraft-*
+          merge-multiple: true
           path: nds
 
       - name: Publier pour la console
         run: |
           notes="Branche $BRANCHE, commit $GITHUB_SHA, $(date -u '+%d/%m/%Y %H:%M') UTC."
-          if gh release view dernier-build > /dev/null 2>&1; then
-              gh release edit dernier-build --notes "$notes"
+          if gh release view console > /dev/null 2>&1; then
+              gh release edit console --notes "$notes"
           else
-              gh release create dernier-build --title "Dernier build" --notes "$notes"
+              gh release create console --title "Dernier build" --notes "$notes"
           fi
-          gh release upload dernier-build --clobber \
-              nds/rpgcraft.nds nds/updater/rpgcraft-maj.nds
+          # L'appli compare ce CRC32 au sien pour savoir si elle est a jour
+          python3 -c 'import sys, zlib; print("%08x" % zlib.crc32(open(sys.argv[1], "rb").read()))' \
+              nds/rpgcraft-maj.nds > nds/rpgcraft-maj.crc
+          gh release upload console --clobber \
+              nds/rpgcraft.nds nds/rpgcraft-maj.nds nds/rpgcraft-maj.crc
+
+      # Les premieres versions de l'appli installent a la racine de la carte le
+      # rpgcraft.nds de la release "dernier-build". On y met la nouvelle appli :
+      # une fois lancee, elle range tout dans /Games. Pas besoin de sortir la
+      # carte de la console.
+      - name: Mettre a jour les anciennes versions de l'appli
+        run: |
+          if gh release view dernier-build > /dev/null 2>&1; then
+              cp nds/rpgcraft-maj.nds rpgcraft.nds
+              gh release edit dernier-build --title "Ancienne adresse (ne pas utiliser)" \
+                  --notes "Contient l'appli de mise a jour, pour les consoles qui ont encore sa premiere version. Le jeu est dans la release console."
+              gh release upload dernier-build --clobber rpgcraft.nds
+          fi
 
       # Si GitHub change d'autorite de certification, l'appli refusera de
       # telecharger : il faut alors completer updater/certs/racines.bin et
@@ -81,5 +113,5 @@ jobs:
           mkdir vide
           curl -fsSL --retry 5 --retry-all-errors \
               --cacert updater/certs/racines.bin --capath vide -o recu.nds \
-              "https://github.com/$GH_REPO/releases/download/dernier-build/rpgcraft.nds"
+              "https://github.com/$GH_REPO/releases/download/console/rpgcraft.nds"
           cmp recu.nds nds/rpgcraft.nds

@@ -39,6 +39,10 @@ NITROFSDIR	:=
 # ---------------------------
 
 DEFINES		:=
+# Numero affiche dans le jeu : make BUILD_ID=12 (utilise par GitHub Actions)
+ifneq ($(BUILD_ID),)
+DEFINES		+= -DBUILD_ID='"$(BUILD_ID)"'
+endif
 
 # Libraries
 # ---------

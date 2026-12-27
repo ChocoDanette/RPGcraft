@@ -7,12 +7,14 @@
 //     (il rejoint les ressources) ;
 //   - couper un arbre : il va a cote du tronc et abat tout l'arbre ;
 //   - construire : il va a cote et pose un bloc pris dans le stock.
+// La nuit, il finit ce qu'il fait puis dort sur place, sauf s'il est choisi.
 
 #include <stdlib.h>
 
 #include <nds.h>
 #include <NEMain.h>
 
+#include "daynight.h"
 #include "path.h"
 #include "zone.h"
 #include "villager.h"
@@ -109,6 +111,12 @@ void Villagers_Spawn(int cx, int cz)
 static bool is_stepping(const Villager *v)
 {
     return v->bx != v->to_bx || v->bz != v->to_bz;
+}
+
+static bool is_asleep(const Villager *v)
+{
+    return DayNight_IsNight() && v->state == STATE_IDLE && !is_stepping(v)
+           && v - villagers != selected;
 }
 
 // ---------------------------------------------------------------------------
@@ -350,7 +358,8 @@ void Villagers_Update(void)
 
         // STATE_IDLE : le villageois selectionne attend les ordres, les
         // autres vont travailler sur les chantiers, ou se promenent.
-        if (i == selected)
+        // La nuit, ils dorment.
+        if (i == selected || is_asleep(v))
             continue;
 
         if (i == search_turn && try_zone_work(i))
@@ -670,7 +679,7 @@ const char *Villagers_GetStatus(int index, int *progress)
                 return "construit";
             return "mine";
         default:
-            return "attend";
+            return is_asleep(v) ? "dort" : "attend";
     }
 }
 
@@ -690,6 +699,7 @@ int Villagers_GetStock(BlockType type)
 static void draw_box(int x0, int y0, int z0, int x1, int y1, int z1,
                      uint16_t color)
 {
+    color = DayNight_Tint(color);
     int r = color & 31, g = (color >> 5) & 31, b = (color >> 10) & 31;
 #define SHADE(l) RGB15((r * (l)) / 16, (g * (l)) / 16, (b * (l)) / 16)
 
@@ -802,11 +812,22 @@ void Villagers_Draw(void)
 
         push_translate_blocks(p[0], p[1], p[2]);
 
+        uint16_t skin = (i == selected) ? RGB15(31, 28, 10) : RGB15(28, 21, 16);
+
+        if (is_asleep(v))
+        {
+            // Couche en boule, pour tenir sur sa case
+            int w = V16(0.25f), h = V16(0.35f);
+            draw_box(V16(-0.5f), 0, -w, V16(0.12f), h, w, v->shirt);
+            draw_box(V16(0.12f), 0, -w, V16(0.5f), V16(0.4f), w, skin);
+            glPopMatrix(1);
+            continue;
+        }
+
         int w = V16(BODY_HALF_W), bh = V16(BODY_H);
         draw_box(-w, 0, -w, w, bh, w, v->shirt);
 
         int hw = V16(HEAD_HALF_W), hh = V16(BODY_H + HEAD_H);
-        uint16_t skin = (i == selected) ? RGB15(31, 28, 10) : RGB15(28, 21, 16);
         draw_box(-hw, bh, -hw, hw, hh, hw, skin);
 
         glPopMatrix(1);

@@ -738,7 +738,9 @@ void World_Draw(const ViewInfo *view)
     }
 
     // Pas de lumiere materielle : la couleur de chaque face est deja calculee.
-    NE_PolyFormat(31, 0, 0, NE_CULL_BACK, NE_FOG_ENABLE);
+    // Le mode "toon" y ajoute la lumiere du jour ou de la nuit (daynight.c).
+    NE_PolyFormat(31, 0, 0, NE_CULL_BACK,
+                  NE_FOG_ENABLE | NE_TOON_HIGHLIGHT_SHADING);
 
     // Choix des chunks dans le budget, du plus proche au plus lointain
     static int selected[CHUNKS_X * CHUNKS_Z];

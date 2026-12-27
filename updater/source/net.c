@@ -19,10 +19,12 @@
 #include "racines_bin.h"
 
 // Release a adresse fixe, mise a jour par .github/workflows/build.yml
-#define GAME_URL "https://github.com/ChocoDanette/RPGcraft/releases/download/dernier-build/rpgcraft.nds"
+#define RELEASE_URL "https://github.com/ChocoDanette/RPGcraft/releases/download/console/"
 
 #define WIFI_CFG        "fat:/rpgcraft-maj.cfg"
-#define CONNECT_FRAMES  (20 * 60)
+#define CONNECT_FRAMES  (25 * 60)
+#define SCAN_FRAMES     (15 * 60)
+#define CONNECT_TRIES   3
 #define LIST_ROWS       8
 
 // Le chiffrement demande bien plus de pile que les 16 Ko de la pile principale
@@ -37,15 +39,54 @@ bool Net_Init(void)
     return Wifi_InitDefault(INIT_ONLY | WIFI_ATTEMPT_DSI_MODE);
 }
 
+// Garde entre les telechargements : les connexions HTTPS deja ouvertes
+// resservent, ce qui evite de refaire leur negociation, tres lente ici.
+static CURL *curl;
+
 void Net_Stop(void)
 {
+    curl_easy_cleanup(curl);
+    curl = NULL;
     Wifi_DisconnectAP();
     Wifi_DisableWifi();
 }
 
-// Attend la fin de la connexion en cours. B permet d'abandonner.
-static bool wait_connection(void)
+static void wait_frames(int frames)
 {
+    while (frames-- > 0)
+        cothread_yield_irq(IRQ_VBLANK);
+}
+
+// Remet DSWifi au repos. Apres un echec, il doit y revenir avant de pouvoir
+// chercher ou se connecter a nouveau. Ne pas utiliser Wifi_DisableWifi() ici :
+// la file d'envoi reste bloquee et la recherche ne trouve plus rien.
+static void reset_wifi(void)
+{
+    Wifi_DisconnectAP();
+    wait_frames(30);
+    Wifi_IdleMode();
+    wait_frames(30);
+}
+
+typedef enum {
+    CONNECT_OK,
+    CONNECT_FAILED,
+    CONNECT_CANCELLED, // B
+} ConnectResult;
+
+// Attend la fin de la connexion en cours, en affichant chaque etape.
+static ConnectResult wait_connection(void)
+{
+    static const char *steps[] = {
+        [ASSOCSTATUS_SEARCHING]      = "recherche",
+        [ASSOCSTATUS_AUTHENTICATING] = "authentification",
+        [ASSOCSTATUS_ASSOCIATING]    = "association",
+        [ASSOCSTATUS_ACQUIRINGDHCP]  = "adresse IP",
+    };
+    int last = -1;
+    const char *step = "demarrage";
+    ConnectResult result = CONNECT_FAILED;
+
     for (int i = 0; i < CONNECT_FRAMES; i++)
     {
         cothread_yield_irq(IRQ_VBLANK);
@@ -54,25 +95,76 @@ static bool wait_connection(void)
         if (status == ASSOCSTATUS_ASSOCIATED)
         {
             printf("Connecte !\n");
-            return true;
+            return CONNECT_OK;
         }
-        if (status == ASSOCSTATUS_CANNOTCONNECT || (keysDown() & KEY_B))
+        if (keysDown() & KEY_B)
+        {
+            result = CONNECT_CANCELLED;
             break;
+        }
+        if (status == ASSOCSTATUS_CANNOTCONNECT)
+            break;
+        if (status != last && status >= ASSOCSTATUS_SEARCHING
+            && status <= ASSOCSTATUS_ACQUIRINGDHCP)
+        {
+            step = steps[status];
+            printf(" - %s\n", step);
+            last = status;
+        }
     }
-    printf("Pas de connexion.\n");
-    Wifi_DisconnectAP();
-    return false;
+    if (result == CONNECT_FAILED)
+        printf("Echec a l'etape : %s\n", step);
+    reset_wifi();
+    return result;
 }
 
-static bool connect_open(const char *ssid)
+// Cherche un reseau ouvert par son nom. Le partage d'un telephone change
+// d'adresse et de canal a chaque activation : on ne retient que le nom.
+static ConnectResult find_open(const char *ssid, Wifi_AccessPoint *ap)
 {
-    Wifi_AccessPoint ap = { 0 };
-    ap.ssid_len = strlen(ssid);
-    memcpy(ap.ssid, ssid, ap.ssid_len);
+    Wifi_ScanMode();
+    for (int i = 0; i < SCAN_FRAMES; i++)
+    {
+        cothread_yield_irq(IRQ_VBLANK);
+        scanKeys();
+        if (keysDown() & KEY_B)
+            return CONNECT_CANCELLED;
+        for (int k = 0; k < Wifi_GetNumAP(); k++)
+        {
+            if (Wifi_GetAPData(k, ap) == WIFI_RETURN_OK
+                && ap->security_type == AP_SECURITY_OPEN
+                && strcmp(ap->ssid, ssid) == 0)
+                return CONNECT_OK;
+        }
+    }
+    printf("Reseau introuvable.\n");
+    return CONNECT_FAILED;
+}
 
-    printf("Reseau \"%s\"...\n(B : choisir un autre reseau)\n", ssid);
-    Wifi_SetIP(0, 0, 0, 0, 0); // adresse automatique (DHCP)
-    return Wifi_ConnectOpenAP(&ap) == 0 && wait_connection();
+static ConnectResult connect_open(const char *ssid)
+{
+    printf("Reseau \"%s\"\n(B : choisir un autre reseau)\n", ssid);
+
+    for (int i = 1; i <= CONNECT_TRIES; i++)
+    {
+        Wifi_AccessPoint ap;
+        ConnectResult result = find_open(ssid, &ap);
+        if (result != CONNECT_OK)
+        {
+            reset_wifi();
+            return result;
+        }
+
+        printf("Essai %d/%d (canal %d, signal %d)\n", i, CONNECT_TRIES,
+               ap.channel, ap.rssi);
+        Wifi_SetIP(0, 0, 0, 0, 0); // adresse automatique (DHCP)
+        if (Wifi_ConnectOpenAP(&ap) != 0)
+            return CONNECT_FAILED;
+        result = wait_connection();
+        if (result != CONNECT_FAILED)
+            return result;
+    }
+    return CONNECT_FAILED;
 }
 
 static bool load_ssid(char ssid[33])
@@ -163,27 +255,28 @@ bool Net_Connect(void)
     if (Wifi_AssocStatus() == ASSOCSTATUS_ASSOCIATED)
         return true;
 
-    if (load_ssid(ssid) && connect_open(ssid))
+    if (load_ssid(ssid) && connect_open(ssid) == CONNECT_OK)
         return true;
 
     if (Wifi_GetData(WIFIGETDATA_NUMWFCAPS, 0, NULL) > 0)
     {
-        printf("Connexion DS enregistree...\n(B : choisir un autre reseau)\n");
+        printf("Connexion DS enregistree\n(B : choisir un autre reseau)\n");
         Wifi_AutoConnect();
-        if (wait_connection())
+        if (wait_connection() == CONNECT_OK)
             return true;
     }
 
-    if (!choose_open(ssid) || !connect_open(ssid))
+    if (!choose_open(ssid))
         return false;
     save_ssid(ssid);
-    return true;
+    return connect_open(ssid) == CONNECT_OK;
 }
 
 // Telechargement
 // --------------
 
 typedef struct {
+    const char *name;
     const char *path;
     FILE *file;
     uint32_t crc;
@@ -241,7 +334,8 @@ static int download_thread(void *arg)
         return 0;
     }
 
-    CURL *curl = curl_easy_init();
+    if (curl == NULL)
+        curl = curl_easy_init();
     if (curl == NULL)
     {
         fclose(job->file);
@@ -256,7 +350,9 @@ static int download_thread(void *arg)
     };
     curl_easy_setopt(curl, CURLOPT_CAINFO_BLOB, &roots);
 
-    curl_easy_setopt(curl, CURLOPT_URL, GAME_URL);
+    char url[160];
+    snprintf(url, sizeof(url), RELEASE_URL "%s", job->name);
+    curl_easy_setopt(curl, CURLOPT_URL, url);
     curl_easy_setopt(curl, CURLOPT_USERAGENT, "RPGcraft-maj");
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 5L);
@@ -274,7 +370,6 @@ static int download_thread(void *arg)
     CURLcode res = curl_easy_perform(curl);
     long http = 0;
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &http);
-    curl_easy_cleanup(curl);
 
     if (fclose(job->file) != 0 && res == CURLE_OK)
         res = CURLE_WRITE_ERROR;
@@ -286,9 +381,10 @@ static int download_thread(void *arg)
     return 0;
 }
 
-bool Net_Download(const char *path, uint32_t *crc, char *err, size_t err_size)
+bool Net_Download(const char *file, const char *path, uint32_t *crc,
+                  char *err, size_t err_size)
 {
-    Job job = { .path = path, .err = err, .err_size = err_size, .ok = false };
+    Job job = { .name = file, .path = path, .err = err, .err_size = err_size };
 
     cothread_t t = cothread_create(download_thread, &job, DOWNLOAD_STACK, 0);
     if (t < 0)

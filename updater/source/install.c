@@ -1,4 +1,4 @@
-// RPGcraft (mise a jour) - verification et remplacement du jeu sur la carte SD
+// RPGcraft (mise a jour) - verification et remplacement des .nds dans /Games
 
 #include <stdio.h>
 #include <string.h>
@@ -9,8 +9,7 @@
 
 #include "install.h"
 
-#define GAME_PATH "fat:/rpgcraft.nds"
-#define GAME_OLD  "fat:/rpgcraft-maj.old"
+#define PATH_SIZE 64
 
 static bool exists(const char *path)
 {
@@ -18,61 +17,114 @@ static bool exists(const char *path)
     return stat(path, &st) == 0;
 }
 
-void Install_Recover(void)
+static void game_paths(const char *name, char nds[PATH_SIZE], char old[PATH_SIZE])
 {
-    if (!exists(GAME_PATH) && exists(GAME_OLD))
-        rename(GAME_OLD, GAME_PATH);
+    snprintf(nds, PATH_SIZE, GAMES_DIR "/%s.nds", name);
+    snprintf(old, PATH_SIZE, GAMES_DIR "/%s.old", name);
+}
+
+void Install_Init(void)
+{
+    if (!exists(GAMES_DIR))
+        mkdir(GAMES_DIR, 0777);
+}
+
+void Install_Recover(const char *name)
+{
+    char nds[PATH_SIZE], old[PATH_SIZE];
+    game_paths(name, nds, old);
+    if (!exists(nds) && exists(old))
+        rename(old, nds);
+}
+
+// Lit tout le fichier. "header" (peut etre NULL) recoit l'en-tete du .nds.
+static bool read_file(const char *path, uint32_t *crc, size_t *size,
+                      tNDSHeader *header)
+{
+    static uint8_t buf[4096];
+
+    FILE *f = fopen(path, "rb");
+    if (f == NULL)
+        return false;
+
+    *crc = crc32(0, NULL, 0);
+    *size = 0;
+    size_t n;
+    while ((n = fread(buf, 1, sizeof(buf), f)) > 0)
+    {
+        if (*size == 0 && header != NULL)
+            memcpy(header, buf, sizeof(*header));
+        *crc = crc32(*crc, buf, n);
+        *size += n;
+    }
+    bool ok = !ferror(f);
+    fclose(f);
+    return ok;
+}
+
+bool Install_FileCrc(const char *path, uint32_t *crc)
+{
+    size_t size;
+    return read_file(path, crc, &size, NULL);
 }
 
 // Relit le fichier sur la carte : il doit etre identique a ce qui a ete recu
 // (CRC32) et etre un .nds complet (somme de controle de l'en-tete, taille).
 static bool check_rom(uint32_t crc)
 {
-    static uint8_t buf[4096];
     static tNDSHeader h;
+    uint32_t read_crc;
+    size_t size;
 
-    FILE *f = fopen(INSTALL_TMP, "rb");
-    if (f == NULL)
-        return false;
-
-    uint32_t read_crc = crc32(0, NULL, 0);
-    size_t size = 0, n;
-    while ((n = fread(buf, 1, sizeof(buf), f)) > 0)
-    {
-        if (size == 0)
-            memcpy(&h, buf, sizeof(h));
-        read_crc = crc32(read_crc, buf, n);
-        size += n;
-    }
-    fclose(f);
-
-    return read_crc == crc
+    return read_file(INSTALL_TMP, &read_crc, &size, &h)
+           && read_crc == crc
            && size > sizeof(h) && size >= h.romSize
            && swiCRC16(0xFFFF, &h, offsetof(tNDSHeader, headerCRC16)) == h.headerCRC16;
 }
 
-bool Install_Apply(uint32_t crc, char *err, size_t err_size)
+bool Install_Apply(const char *name, uint32_t crc, char *err, size_t err_size)
 {
+    char nds[PATH_SIZE], old[PATH_SIZE];
+    game_paths(name, nds, old);
+
     if (!check_rom(crc))
     {
         snprintf(err, err_size, "le fichier recu est abime.");
         return false;
     }
 
-    remove(GAME_OLD);
-    bool had_game = exists(GAME_PATH);
-    if (had_game && rename(GAME_PATH, GAME_OLD) != 0)
+    remove(old);
+    bool had_file = exists(nds);
+    if (had_file && rename(nds, old) != 0)
     {
-        snprintf(err, err_size, "impossible de remplacer\nrpgcraft.nds.");
+        snprintf(err, err_size, "impossible de remplacer\n%s.nds.", name);
         return false;
     }
-    if (rename(INSTALL_TMP, GAME_PATH) != 0)
+    if (rename(INSTALL_TMP, nds) != 0)
     {
-        if (had_game)
-            rename(GAME_OLD, GAME_PATH);
-        snprintf(err, err_size, "impossible d'installer\nle nouveau jeu.");
+        if (had_file)
+            rename(old, nds);
+        snprintf(err, err_size, "impossible d'installer\n%s.nds.", name);
         return false;
     }
-    remove(GAME_OLD);
+    remove(old);
     return true;
+}
+
+void Install_RemoveRootCopy(const char *name)
+{
+    char nds[PATH_SIZE], old[PATH_SIZE], root[PATH_SIZE];
+    game_paths(name, nds, old);
+    snprintf(root, sizeof(root), "fat:/%s.nds", name);
+    if (exists(nds))
+        remove(root);
+}
+
+void Install_RemoveSave(const char *name)
+{
+    char path[PATH_SIZE];
+    snprintf(path, sizeof(path), GAMES_DIR "/%s.sav", name);
+    remove(path);
+    snprintf(path, sizeof(path), "fat:/%s.sav", name);
+    remove(path);
 }

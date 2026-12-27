@@ -10,6 +10,7 @@
 #include <NEMain.h>
 
 #include "camera.h"
+#include "daynight.h"
 #include "save.h"
 #include "textures.h"
 #include "villager.h"
@@ -45,7 +46,12 @@ typedef struct {
     int material; // indice dans build_materials
 } Game;
 
-#define SKY_COLOR RGB15(15, 22, 31)
+// Numero du build GitHub (donne par le workflow), affiche sur l'ecran du haut
+#ifdef BUILD_ID
+#define BUILD_NAME "build " BUILD_ID
+#else
+#define BUILD_NAME "build local"
+#endif
 
 // Plans de coupure de la camera (en unites)
 #define CLIP_NEAR 0.5f
@@ -61,15 +67,20 @@ static int fog_depth(float d)
     return depth < 0 ? 0 : (depth > 0x7FFF ? 0x7FFF : depth);
 }
 
-// Brouillard couleur ciel : le bord de la zone affichee se fond dans le ciel
+// Ciel, et brouillard de la meme couleur : le bord de la zone affichee se fond dans le ciel
 // au lieu d'apparaitre d'un coup. Il commence un peu derriere le point
 // regarde, donc il suit le zoom.
-static void update_fog(int32_t cam_distance)
+static void update_sky(int32_t cam_distance)
 {
-    static int32_t last = -1;
-    if (cam_distance == last)
+    static int32_t last_distance = -1;
+    static uint16_t last_color;
+    uint16_t color = DayNight_SkyColor();
+    if (cam_distance == last_distance && color == last_color)
         return;
-    last = cam_distance;
+    last_distance = cam_distance;
+    last_color = color;
+
+    NE_ClearColorSet(color, 31, 63);
 
     float d0 = cam_distance / 4096.0f + 2.5f; // debut du brouillard
     if (d0 < 7.0f)
@@ -86,7 +97,7 @@ static void update_fog(int32_t cam_distance)
     int mass = (127 + 2 * entries - 1) / (2 * entries);
     if (mass < 1)
         mass = 1;
-    NE_FogEnable(5, SKY_COLOR, 31, mass, start);
+    NE_FogEnable(5, color, 31, mass, start);
 }
 
 // Blocs restants sur les chantiers
@@ -184,6 +195,7 @@ static void new_world(Game *game, uint32_t seed)
     srand(seed);
     World_Generate(seed);
     Zones_Clear();
+    DayNight_Reset();
     Camera_Reset(&game->camera);
     Villagers_Spawn(WORLD_W / 2, WORLD_D / 2);
 }
@@ -506,6 +518,12 @@ static void print_status(const Game *game, uint32_t seed)
     printf("\x1b[16;0HNeige  %-4d                    ",
            Villagers_GetStock(BLOCK_SNOW));
     {
+        int day, hour, minute;
+        DayNight_GetTime(&day, &hour, &minute);
+        printf("\x1b[17;0HJour %d, %02d:%02d %-10s", day, hour, minute,
+               DayNight_IsNight() ? "(nuit)" : "");
+    }
+    {
         BlockType mat = build_materials[game->material];
         char line[40];
         snprintf(line, sizeof(line), "A poser : %s (%d)", World_BlockName(mat),
@@ -516,7 +534,7 @@ static void print_status(const Game *game, uint32_t seed)
         printf("\x1b[19;0H%-32.32s", line);
     }
 
-    printf("\x1b[20;0HGraine : %-10lu", (unsigned long)seed);
+    printf("\x1b[20;0HGraine %-10lu  " BUILD_NAME, (unsigned long)seed);
     printf("\x1b[21;0HMonde %dx%d, chunks %-2d/%d  ", WORLD_W, WORLD_D,
            World_GetDrawnChunks(), CHUNKS_X * CHUNKS_Z);
     printf("\x1b[22;0HFaces dessinees : %-5d     ", World_GetDrawnQuads());
@@ -542,9 +560,7 @@ int main(int argc, char *argv[])
     consoleDemoInit(); // console sur l'autre ecran (celui du haut)
     Textures_Init();
 
-    NE_ClearColorSet(SKY_COLOR, 31, 63); // ciel
     NE_ClippingPlanesSet(CLIP_NEAR, CLIP_FAR);
-
 
     NE_AntialiasEnable(true);
 
@@ -631,7 +647,11 @@ int main(int argc, char *argv[])
         handle_touch(&game, down, held, keysUp());
 
         Camera_Update(&game.camera, held);
-        update_fog(game.camera.distance);
+        if (DayNight_Update())
+            snprintf(message, sizeof(message),
+                     DayNight_IsNight() ? "La nuit tombe" : "Le jour se leve");
+        update_sky(game.camera.distance);
+        DayNight_ApplyLight();
         Villagers_Update();
         zone_blocks = Zones_Update();
         World_Update(); // reconstruit les chunks modifies
