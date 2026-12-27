@@ -27,7 +27,8 @@ bool Path_Walkable(int bx, int bz)
     if (h <= 0)
         return false;
     BlockType ground = World_GetBlock(bx, h - 1, bz);
-    if (ground == BLOCK_WATER || ground == BLOCK_WOOD)
+    if (ground == BLOCK_WATER || ground == BLOCK_WOOD || ground == BLOCK_BUSH
+        || ground == BLOCK_BUSH_EMPTY)
         return false;
     // Il faut deux blocs libres : un pour le corps, un pour la tete.
     return World_GetBlock(bx, h, bz) == BLOCK_AIR

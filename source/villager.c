@@ -6,7 +6,11 @@
 //   - miner un bloc : il va a cote, travaille un moment, et le bloc disparait
 //     (il rejoint les ressources) ;
 //   - couper un arbre : il va a cote du tronc et abat tout l'arbre ;
-//   - construire : il va a cote et pose un bloc pris dans le stock.
+//   - construire : il va a cote et pose un bloc pris dans le stock ;
+//   - cueillir : il va a cote d'un buisson et ramasse ses baies.
+// Son ventre se vide avec le temps. Quand il a faim, il mange une baie du
+// stock, ou va en cueillir s'il n'y en a plus. Affame, il est deux fois plus
+// lent (mais il ne meurt pas).
 // La nuit, il finit ce qu'il fait puis dort sur place, sauf s'il est choisi.
 
 #include <stdlib.h>
@@ -31,6 +35,8 @@ typedef enum {
     JOB_MINE,
     JOB_CHOP,
     JOB_BUILD,
+    JOB_GATHER, // cueillir des baies
+    JOB_EAT,    // manger une baie du stock, sur place
 } JobType;
 
 typedef struct {
@@ -46,9 +52,19 @@ typedef struct {
     BlockType job_material; // JOB_BUILD : bloc a poser
     int work_time, work_total;
     uint16_t shirt;      // couleur de la tunique
+    int food;            // ventre : FOOD_MAX = rassasie, 0 = affame
+    int food_timer;      // images avant de perdre un point
+    int gather_wait;     // images avant de rechercher des baies
 } Villager;
 
 #define MOVE_FRAMES 16   // images par pas (un bloc)
+
+#define FOOD_MAX     100
+#define FOOD_HUNGRY  40  // en dessous, il cherche a manger
+#define FOOD_BERRY   40  // une baie remplit le ventre d'autant
+#define FOOD_FRAMES  350 // images par point : un ventre plein dure un jour et demi
+#define BUSH_BERRIES 2   // baies par buisson
+#define BERRY_RESERVE 12 // sans autre travail, ils cueillent jusqu'a ce stock
 
 static Villager villagers[MAX_VILLAGERS];
 static int villager_count;
@@ -56,6 +72,7 @@ static int selected = -1;
 static int search_turn; // villageois qui cherche du travail cette image
 
 static bool try_zone_work(int index);
+static bool try_gather(int index);
 
 static int stock[BLOCK_COUNT];
 
@@ -104,6 +121,9 @@ void Villagers_Spawn(int cx, int cz)
         v->path_pos = 0;
         v->job = JOB_NONE;
         v->shirt = shirt_colors[villager_count];
+        v->food = FOOD_MAX - rand() % 30; // pas tous faim en meme temps
+        v->food_timer = 0;
+        v->gather_wait = 0;
         villager_count++;
     }
 }
@@ -130,6 +150,8 @@ static BlockType drop_of(BlockType t)
         return BLOCK_DIRT;
     if (t == BLOCK_PLANKS)
         return BLOCK_WOOD;
+    if (t == BLOCK_BUSH_EMPTY)
+        return BLOCK_BUSH; // les buissons donnent (et coutent) des baies
     return t;
 }
 
@@ -146,6 +168,14 @@ static bool cell_free_for_block(int x, int y, int z)
     if (x < 0 || x >= WORLD_W || y < 0 || y >= WORLD_H || z < 0 || z >= WORLD_D)
         return false;
     return !Villagers_Occupies(x, y, z);
+}
+
+// Peut-on poser ce materiau ici ?
+static bool cell_free_for(BlockType material, int x, int y, int z)
+{
+    if (material == BLOCK_BUSH_EMPTY && !World_CanPlant(x, y, z))
+        return false;
+    return cell_free_for_block(x, y, z);
 }
 
 static int mine_duration(BlockType t)
@@ -197,7 +227,7 @@ static void finish_job(Villager *v)
         if (t != BLOCK_AIR && t != BLOCK_WATER)
         {
             World_SetBlock(v->job_x, v->job_y, v->job_z, BLOCK_AIR);
-            stock[drop_of(t)]++;
+            stock[drop_of(t)] += (t == BLOCK_BUSH) ? BUSH_BERRIES : 1;
         }
     }
     else if (v->job == JOB_CHOP)
@@ -207,10 +237,29 @@ static void finish_job(Villager *v)
     else if (v->job == JOB_BUILD)
     {
         BlockType res = Villagers_StockFor(v->job_material);
-        if (stock[res] > 0 && cell_free_for_block(v->job_x, v->job_y, v->job_z))
+        if (stock[res] > 0
+            && cell_free_for(v->job_material, v->job_x, v->job_y, v->job_z))
         {
             World_SetBlock(v->job_x, v->job_y, v->job_z, v->job_material);
             stock[res]--;
+        }
+    }
+    else if (v->job == JOB_GATHER)
+    {
+        if (World_GetBlock(v->job_x, v->job_y, v->job_z) == BLOCK_BUSH)
+        {
+            World_SetBlock(v->job_x, v->job_y, v->job_z, BLOCK_BUSH_EMPTY);
+            stock[BLOCK_BUSH] += BUSH_BERRIES;
+        }
+    }
+    else if (v->job == JOB_EAT)
+    {
+        if (stock[BLOCK_BUSH] > 0)
+        {
+            stock[BLOCK_BUSH]--;
+            v->food += FOOD_BERRY;
+            if (v->food > FOOD_MAX)
+                v->food = FOOD_MAX;
         }
     }
     v->job = JOB_NONE;
@@ -241,10 +290,18 @@ static bool job_still_valid(const Villager *v)
     {
         if (stock[Villagers_StockFor(v->job_material)] <= 0)
             return false;
-        if (!cell_free_for_block(v->job_x, v->job_y, v->job_z))
+        if (!cell_free_for(v->job_material, v->job_x, v->job_y, v->job_z))
             return false;
         return Path_CanReach(v->bx, v->bz, v->job_x, v->job_y, v->job_z);
     }
+    if (v->job == JOB_GATHER)
+    {
+        if (World_GetBlock(v->job_x, v->job_y, v->job_z) != BLOCK_BUSH)
+            return false;
+        return Path_CanReach(v->bx, v->bz, v->job_x, v->job_y, v->job_z);
+    }
+    if (v->job == JOB_EAT)
+        return stock[BLOCK_BUSH] > 0;
     return false;
 }
 
@@ -259,6 +316,10 @@ static void start_job_or_idle(Villager *v)
                                                          v->job_z));
         else if (v->job == JOB_BUILD)
             v->work_total = 30;
+        else if (v->job == JOB_GATHER)
+            v->work_total = 60;
+        else if (v->job == JOB_EAT)
+            v->work_total = 60;
         else
             v->work_total = 120;
         return;
@@ -272,8 +333,44 @@ static void start_job_or_idle(Villager *v)
 // Mise a jour
 // ---------------------------------------------------------------------------
 
+// Le ventre se vide avec le temps
+static void update_food(Villager *v)
+{
+    if (++v->food_timer >= FOOD_FRAMES)
+    {
+        v->food_timer = 0;
+        if (v->food > 0)
+            v->food--;
+    }
+    if (v->gather_wait > 0)
+        v->gather_wait--;
+}
+
+// S'il a faim et qu'il reste des baies, il en mange une sur place.
+static bool try_eat(Villager *v)
+{
+    if (v->food >= FOOD_HUNGRY || stock[BLOCK_BUSH] <= 0)
+        return false;
+    v->job = JOB_EAT;
+    start_job_or_idle(v);
+    return v->state == STATE_WORKING;
+}
+
+// Baies en stock, plus celles que les villageois sont en train de cueillir
+static int expected_berries(void)
+{
+    int n = stock[BLOCK_BUSH];
+    for (int i = 0; i < villager_count; i++)
+        if (villagers[i].job == JOB_GATHER)
+            n += BUSH_BERRIES;
+    return n;
+}
+
 void Villagers_Update(void)
 {
+    static uint32_t tick;
+    tick++;
+
     static const int dirs[4][2] = { {1, 0}, {-1, 0}, {0, 1}, {0, -1} };
 
     // Un seul villageois cherche du travail par image (la recherche de
@@ -284,6 +381,13 @@ void Villagers_Update(void)
     for (int i = 0; i < villager_count; i++)
     {
         Villager *v = &villagers[i];
+
+        update_food(v);
+
+        // Affame, il marche et travaille une image sur deux
+        if (v->food == 0 && v->job != JOB_EAT && (tick & 1)
+            && (is_stepping(v) || v->state == STATE_WORKING))
+            continue;
 
         // Pas en cours : on avance jusqu'a la case suivante
         if (is_stepping(v))
@@ -333,7 +437,8 @@ void Villagers_Update(void)
             {
                 // Le terrain a change : on recalcule le chemin
                 bool ok;
-                if (v->job == JOB_MINE || v->job == JOB_BUILD)
+                if (v->job == JOB_MINE || v->job == JOB_BUILD
+                    || v->job == JOB_GATHER)
                     ok = Path_FindWorkSpot(v->bx, v->bz, v->job_x, v->job_y,
                                            v->job_z, &v->path);
                 else if (v->job == JOB_CHOP)
@@ -359,11 +464,20 @@ void Villagers_Update(void)
         // STATE_IDLE : le villageois selectionne attend les ordres, les
         // autres vont travailler sur les chantiers, ou se promenent.
         // La nuit, ils dorment.
-        if (i == selected || is_asleep(v))
+        // Tous ceux qui ne dorment pas mangent quand ils ont faim ; s'il n'y
+        // a plus de baies, chercher a manger passe avant les chantiers.
+        if (is_asleep(v) || try_eat(v) || i == selected)
             continue;
 
-        if (i == search_turn && try_zone_work(i))
-            continue;
+        if (i == search_turn)
+        {
+            if (v->food < FOOD_HUNGRY && try_gather(i))
+                continue;
+            if (try_zone_work(i))
+                continue;
+            if (expected_berries() < BERRY_RESERVE && try_gather(i))
+                continue;
+        }
 
         if (v->wait > 0)
         {
@@ -539,7 +653,8 @@ static bool block_claimed(int x, int y, int z)
     for (int i = 0; i < villager_count; i++)
     {
         const Villager *v = &villagers[i];
-        if (v->job == JOB_NONE || v->job_x != x || v->job_z != z)
+        if (v->job == JOB_NONE || v->job == JOB_EAT || v->job_x != x
+            || v->job_z != z)
             continue;
         if (v->job == JOB_CHOP || v->job_y == y)
             return true;
@@ -567,6 +682,78 @@ static bool try_zone_work(int index)
         if (ok)
             return true;
     }
+    return false;
+}
+
+bool Villagers_Gather(int index, int bx, int by, int bz)
+{
+    if (index < 0 || index >= villager_count)
+        return false;
+    if (World_GetBlock(bx, by, bz) != BLOCK_BUSH)
+        return false;
+
+    Villager *v = &villagers[index];
+    int sx, sz;
+    path_start(v, &sx, &sz);
+    if (!Path_FindWorkSpot(sx, sz, bx, by, bz, &v->path))
+        return false;
+    v->job = JOB_GATHER;
+    v->job_x = bx;
+    v->job_y = by;
+    v->job_z = bz;
+    begin_walk(v);
+    return true;
+}
+
+// Le villageois va cueillir le buisson mur le plus proche.
+static bool try_gather(int index)
+{
+    Villager *v = &villagers[index];
+    if (v->gather_wait > 0)
+        return false;
+
+    // Un seul buisson essaye par recherche : un echec coute un parcours
+    // complet de la carte. En cas d'echec, on essaie le suivant plus tard.
+    static int skip[MAX_VILLAGERS];
+    int best_d[3], best_i[3], n = 0;
+    for (int i = 0; i < World_BushCount(); i++)
+    {
+        int x, y, z;
+        World_GetBush(i, &x, &y, &z);
+        if (World_GetBlock(x, y, z) != BLOCK_BUSH || block_claimed(x, y, z))
+            continue;
+        int d = abs(x - v->bx) + abs(z - v->bz);
+
+        // Garder les 3 plus proches, tries
+        int k = n < 3 ? n++ : 3;
+        while (k > 0 && best_d[k - 1] > d)
+        {
+            if (k < 3)
+            {
+                best_d[k] = best_d[k - 1];
+                best_i[k] = best_i[k - 1];
+            }
+            k--;
+        }
+        if (k < 3)
+        {
+            best_d[k] = d;
+            best_i[k] = i;
+        }
+    }
+
+    if (n > 0)
+    {
+        int x, y, z;
+        World_GetBush(best_i[skip[index] % n], &x, &y, &z);
+        if (Villagers_Gather(index, x, y, z))
+        {
+            skip[index] = 0;
+            return true;
+        }
+        skip[index]++;
+    }
+    v->gather_wait = 90;
     return false;
 }
 
@@ -637,7 +824,7 @@ bool Villagers_Build(int index, int bx, int by, int bz, BlockType material)
         return false;
     if (stock[Villagers_StockFor(material)] <= 0)
         return false;
-    if (!cell_free_for_block(bx, by, bz))
+    if (!cell_free_for(material, bx, by, bz))
         return false;
 
     Villager *v = &villagers[index];
@@ -670,6 +857,8 @@ const char *Villagers_GetStatus(int index, int *progress)
                 return "va couper";
             if (v->job == JOB_BUILD)
                 return "va construire";
+            if (v->job == JOB_GATHER)
+                return "va cueillir";
             return "en route";
         case STATE_WORKING:
             *progress = (v->work_time * 100) / v->work_total;
@@ -677,10 +866,30 @@ const char *Villagers_GetStatus(int index, int *progress)
                 return "coupe";
             if (v->job == JOB_BUILD)
                 return "construit";
+            if (v->job == JOB_GATHER)
+                return "cueille";
+            if (v->job == JOB_EAT)
+                return "mange";
             return "mine";
         default:
             return is_asleep(v) ? "dort" : "attend";
     }
+}
+
+int Villagers_GetFood(int index)
+{
+    if (index < 0 || index >= villager_count)
+        return 0;
+    return villagers[index].food;
+}
+
+int Villagers_CountHungry(void)
+{
+    int n = 0;
+    for (int i = 0; i < villager_count; i++)
+        if (villagers[i].food < FOOD_HUNGRY)
+            n++;
+    return n;
 }
 
 int Villagers_GetStock(BlockType type)
@@ -764,12 +973,15 @@ static void draw_block_marker(int bx, int by, int bz, uint16_t color)
 
 void Villagers_Draw(void)
 {
+    static uint32_t food_blink;
+    food_blink++;
+
     // Marqueurs semi-transparents (destination, travail, selection)
     NE_PolyFormat(14, 1, 0, NE_CULL_BACK, NE_FOG_ENABLE);
     for (int i = 0; i < villager_count; i++)
     {
         Villager *v = &villagers[i];
-        if (v->job == JOB_MINE)
+        if (v->job == JOB_MINE || v->job == JOB_GATHER)
         {
             draw_block_marker(v->job_x, v->job_y, v->job_z, RGB15(31, 31, 31));
         }
@@ -830,6 +1042,14 @@ void Villagers_Draw(void)
         int hw = V16(HEAD_HALF_W), hh = V16(BODY_H + HEAD_H);
         draw_box(-hw, bh, -hw, hw, hh, hw, skin);
 
+        // Une baie au-dessus de la tete : il a faim. Elle clignote s'il est
+        // affame.
+        if (v->food < FOOD_HUNGRY && (v->food > 0 || (food_blink & 16)))
+        {
+            int s = V16(0.14f), y = hh + V16(0.2f);
+            draw_box(-s, y, -s, s, y + 2 * s, s, World_BlockColor(BLOCK_BUSH));
+        }
+
         glPopMatrix(1);
     }
 }
@@ -841,6 +1061,7 @@ void Villagers_Draw(void)
 typedef struct {
     uint8_t bx, bz;
     uint16_t shirt;
+    uint16_t food;
 } SavedVillager;
 
 bool Villagers_Save(FILE *f)
@@ -852,7 +1073,8 @@ bool Villagers_Save(FILE *f)
     {
         // Pendant un pas, on garde la case d'arrivee
         SavedVillager sv = {
-            villagers[i].to_bx, villagers[i].to_bz, villagers[i].shirt
+            villagers[i].to_bx, villagers[i].to_bz, villagers[i].shirt,
+            villagers[i].food
         };
         if (fwrite(&sv, sizeof(sv), 1, f) != 1)
             return false;
@@ -888,6 +1110,9 @@ bool Villagers_Load(FILE *f)
         v->path_pos = 0;
         v->job = JOB_NONE;
         v->shirt = sv.shirt;
+        v->food = sv.food > FOOD_MAX ? FOOD_MAX : sv.food;
+        v->food_timer = 0;
+        v->gather_wait = 0;
     }
 
     int32_t s[BLOCK_COUNT];

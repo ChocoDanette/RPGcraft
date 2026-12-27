@@ -40,6 +40,8 @@ typedef enum {
     BLOCK_WOOD,
     BLOCK_LEAVES,
     BLOCK_PLANKS, // planches : le bois pose par les villageois
+    BLOCK_BUSH,       // buisson avec des baies mures
+    BLOCK_BUSH_EMPTY, // buisson sans baies (cueilli ou tout juste plante)
     BLOCK_COUNT
 } BlockType;
 
@@ -78,6 +80,17 @@ int World_GetHeight(int x, int z);
 // touchee : (0, 1, 0) pour le dessus, (1, 0, 0) pour le cote +X, etc.
 bool World_Raycast(const Ray *ray, int *bx, int *by, int *bz, float *t,
                    int normal[3]);
+
+// Buissons a baies. Le monde en garde la liste (MAX_BUSHES au maximum).
+#define MAX_BUSHES 256
+int World_BushCount(void);
+void World_GetBush(int index, int *x, int *y, int *z);
+
+// Peut-on planter un buisson ici (sur l'herbe ou la terre) ?
+bool World_CanPlant(int x, int y, int z);
+
+// Fait murir les baies (a appeler une fois par image).
+void World_GrowBushes(void);
 
 // Reconstruit les maillages des chunks modifies.
 void World_Update(void);

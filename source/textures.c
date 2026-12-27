@@ -151,6 +151,29 @@ static void make_texture(TexId id)
             }
             break;
 
+        case TEX_BUSH:
+        case TEX_BUSH_EMPTY:
+            // Feuillage plus clair que celui des arbres
+            fill_noise(8, 19, 6, 3);
+            for (int i = 0; i < 24; i++)
+                put(rnd(16), rnd(16), 3, 11, 3, 1);
+            if (id == TEX_BUSH)
+            {
+                // Baies de 2 x 2 pixels, avec un reflet
+                static const uint8_t berries[7][2] = {
+                    {2, 2}, {8, 1}, {12, 5}, {5, 6}, {1, 11}, {9, 10}, {13, 13},
+                };
+                for (int i = 0; i < 7; i++)
+                {
+                    int x = berries[i][0], y = berries[i][1];
+                    put(x, y, 31, 14, 16, 0);
+                    put(x + 1, y, 29, 3, 7, 0);
+                    put(x, y + 1, 29, 3, 7, 0);
+                    put(x + 1, y + 1, 21, 1, 5, 0);
+                }
+            }
+            break;
+
         default:
             fill_noise(31, 0, 31, 0);
             break;
@@ -184,6 +207,8 @@ TexId Textures_ForFace(BlockType block, bool top)
         case BLOCK_WOOD:   return top ? TEX_WOOD_TOP : TEX_WOOD_SIDE;
         case BLOCK_LEAVES: return TEX_LEAVES;
         case BLOCK_PLANKS: return TEX_PLANKS;
+        case BLOCK_BUSH:   return TEX_BUSH;
+        case BLOCK_BUSH_EMPTY: return TEX_BUSH_EMPTY;
         default:           return TEX_DIRT;
     }
 }

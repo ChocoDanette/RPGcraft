@@ -30,6 +30,7 @@ int Villagers_GetSelected(void);
 bool Villagers_MoveTo(int index, int bx, int bz);
 bool Villagers_Mine(int index, int bx, int by, int bz);
 bool Villagers_Chop(int index, int bx, int by, int bz);
+bool Villagers_Gather(int index, int bx, int by, int bz);
 // Poser un bloc de "material" en (bx, by, bz). Le bloc est pris dans le
 // stock (le bois du stock donne des planches).
 bool Villagers_Build(int index, int bx, int by, int bz, BlockType material);
@@ -44,7 +45,15 @@ BlockType Villagers_StockFor(BlockType material);
 // "progress" recoit l'avancement du travail en pourcents (ou -1).
 const char *Villagers_GetStatus(int index, int *progress);
 
-// Ressources recoltees (par type de bloc)
+// Ventre du villageois, de 100 (rassasie) a 0 (affame : il est deux fois
+// plus lent).
+int Villagers_GetFood(int index);
+
+// Nombre de villageois qui ont faim
+int Villagers_CountHungry(void);
+
+// Ressources recoltees (par type de bloc). Les baies sont comptees dans
+// BLOCK_BUSH.
 int Villagers_GetStock(BlockType type);
 
 // Sauvegarde / chargement des villageois et du stock. Les travaux en cours

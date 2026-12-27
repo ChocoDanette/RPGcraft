@@ -18,6 +18,8 @@ typedef enum {
     TEX_WOOD_TOP,
     TEX_LEAVES,
     TEX_PLANKS,
+    TEX_BUSH,
+    TEX_BUSH_EMPTY,
     TEX_COUNT
 } TexId;
 

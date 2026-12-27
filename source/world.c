@@ -48,6 +48,8 @@ const char *World_BlockName(BlockType type)
         [BLOCK_WOOD]   = "bois",
         [BLOCK_LEAVES] = "feuilles",
         [BLOCK_PLANKS] = "planches",
+        [BLOCK_BUSH]   = "baies",
+        [BLOCK_BUSH_EMPTY] = "buisson",
     };
     if (type >= BLOCK_COUNT)
         return "?";
@@ -136,6 +138,110 @@ static void place_tree(int x, int z)
     }
 }
 
+// ---------------------------------------------------------------------------
+// Buissons a baies
+// ---------------------------------------------------------------------------
+
+// Parcourir les 4096 colonnes a chaque recherche de nourriture couterait
+// cher : on garde la liste des buissons, mise a jour par World_SetBlock().
+typedef struct {
+    uint8_t x, y, z;
+} Bush;
+
+static Bush bushes[MAX_BUSHES];
+static int bush_count;
+
+// Temps moyen pour qu'un buisson donne des baies, en images : environ un
+// jour et demi du jeu.
+#define BUSH_GROW_FRAMES 35000
+
+static bool is_bush(BlockType t)
+{
+    return t == BLOCK_BUSH || t == BLOCK_BUSH_EMPTY;
+}
+
+static void bush_add(int x, int y, int z)
+{
+    if (bush_count < MAX_BUSHES)
+        bushes[bush_count++] = (Bush){ x, y, z };
+}
+
+static void bush_remove(int x, int y, int z)
+{
+    for (int i = 0; i < bush_count; i++)
+    {
+        if (bushes[i].x == x && bushes[i].y == y && bushes[i].z == z)
+        {
+            bushes[i] = bushes[--bush_count];
+            return;
+        }
+    }
+}
+
+// Refait la liste a partir des blocs (nouveau monde ou partie chargee)
+static void bush_rescan(void)
+{
+    bush_count = 0;
+    for (int x = 0; x < WORLD_W; x++)
+        for (int y = 0; y < WORLD_H; y++)
+            for (int z = 0; z < WORLD_D; z++)
+                if (is_bush(blocks[x][y][z]))
+                    bush_add(x, y, z);
+}
+
+int World_BushCount(void)
+{
+    return bush_count;
+}
+
+void World_GetBush(int index, int *x, int *y, int *z)
+{
+    *x = bushes[index].x;
+    *y = bushes[index].y;
+    *z = bushes[index].z;
+}
+
+bool World_CanPlant(int x, int y, int z)
+{
+    if (bush_count >= MAX_BUSHES || y < 1 || y >= WORLD_H)
+        return false;
+    BlockType ground = World_GetBlock(x, y - 1, z);
+    return World_GetBlock(x, y, z) == BLOCK_AIR
+           && (ground == BLOCK_GRASS || ground == BLOCK_DIRT);
+}
+
+void World_GrowBushes(void)
+{
+    // Chaque buisson a une chance sur BUSH_GROW_FRAMES de murir par image :
+    // un seul tirage suffit pour tous.
+    int i = rand() % BUSH_GROW_FRAMES;
+    if (i >= bush_count)
+        return;
+    const Bush *b = &bushes[i];
+    if (blocks[b->x][b->y][b->z] == BLOCK_BUSH_EMPTY)
+        World_SetBlock(b->x, b->y, b->z, BLOCK_BUSH);
+}
+
+// Quelques buissons pres du centre (la ou arrivent les villageois), et
+// d'autres un peu partout.
+static void place_bushes(void)
+{
+    int placed = 0;
+    for (int tries = 0; tries < 600 && placed < 32; tries++)
+    {
+        int r = (placed < 8) ? 10 : WORLD_W / 2 - 1;
+        int x = WORLD_W / 2 - r + rng_next() % (2 * r + 1);
+        int z = WORLD_D / 2 - r + rng_next() % (2 * r + 1);
+        int h = World_GetHeight(x, z);
+        if (h > 0 && h < WORLD_H && blocks[x][h - 1][z] == BLOCK_GRASS
+            && blocks[x][h][z] == BLOCK_AIR)
+        {
+            blocks[x][h][z] = BLOCK_BUSH;
+            placed++;
+        }
+    }
+}
+
 static void mark_all_dirty(void)
 {
     for (int cx = 0; cx < CHUNKS_X; cx++)
@@ -214,6 +320,9 @@ void World_Generate(uint32_t seed)
             place_tree(x, z);
     }
 
+    place_bushes();
+    bush_rescan();
+
     mark_all_dirty();
     World_Update();
 }
@@ -254,7 +363,12 @@ void World_SetBlock(int x, int y, int z, BlockType type)
         }
     }
 
+    BlockType old = blocks[x][y][z];
     blocks[x][y][z] = type;
+    if (is_bush(old) && !is_bush(type))
+        bush_remove(x, y, z);
+    else if (!is_bush(old) && is_bush(type))
+        bush_add(x, y, z);
 
     // Le chunk du bloc, et ses voisins si le bloc est sur un bord
     mark_dirty(x, z);
@@ -306,6 +420,7 @@ bool World_Load(FILE *f)
             for (int z = 0; z < WORLD_D; z++)
                 if (blocks[x][y][z] >= BLOCK_COUNT)
                     blocks[x][y][z] = BLOCK_AIR;
+    bush_rescan();
     mark_all_dirty();
     World_Update();
     return true;
@@ -416,6 +531,8 @@ static const uint8_t block_rgb[BLOCK_COUNT][3] = {
     [BLOCK_WOOD]   = { 15,  9,  4 },
     [BLOCK_LEAVES] = {  5, 17,  5 },
     [BLOCK_PLANKS] = { 25, 17,  9 },
+    [BLOCK_BUSH]   = { 27,  5,  8 },
+    [BLOCK_BUSH_EMPTY] = {  8, 19,  6 },
 };
 
 uint16_t World_BlockColor(BlockType type)
