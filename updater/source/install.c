@@ -119,3 +119,12 @@ void Install_RemoveRootCopy(const char *name)
     if (exists(nds))
         remove(root);
 }
+
+void Install_RemoveSave(const char *name)
+{
+    char path[PATH_SIZE];
+    snprintf(path, sizeof(path), GAMES_DIR "/%s.sav", name);
+    remove(path);
+    snprintf(path, sizeof(path), "fat:/%s.sav", name);
+    remove(path);
+}

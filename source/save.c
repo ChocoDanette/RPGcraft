@@ -24,9 +24,6 @@
 #define SAVE_DIR     "fat:/Games"
 #define SAVE_PATH    SAVE_DIR "/rpgcraft.sav"
 #define SAVE_TMP     SAVE_DIR "/rpgcraft.tmp"
-// Les premieres versions sauvegardaient a la racine de la carte
-#define SAVE_ROOT    "fat:/rpgcraft.sav"
-#define SAVE_BACKUP  SAVE_DIR "/rpgcraft.bak"
 #define SAVE_MAGIC   "RPGC"
 #define SAVE_VERSION 1
 
@@ -88,9 +85,12 @@ bool Save_Write(uint32_t seed)
     return rename(SAVE_TMP, SAVE_PATH) == 0;
 }
 
-static bool read_save(const char *path, uint32_t *seed)
+bool Save_Read(uint32_t *seed)
 {
-    FILE *f = fopen(path, "rb");
+    if (!sd_ok)
+        return false;
+
+    FILE *f = fopen(SAVE_PATH, "rb");
     if (f == NULL)
         return false;
 
@@ -113,23 +113,4 @@ static bool read_save(const char *path, uint32_t *seed)
     }
     fclose(f);
     return ok;
-}
-
-bool Save_Read(uint32_t *seed)
-{
-    if (!sd_ok)
-        return false;
-
-    // Une partie a la racine vient d'une ancienne version : c'est la plus
-    // recente. On la reecrit dans /Games et on garde l'original en secours.
-    if (read_save(SAVE_ROOT, seed))
-    {
-        if (Save_Write(*seed))
-        {
-            remove(SAVE_BACKUP);
-            rename(SAVE_ROOT, SAVE_BACKUP);
-        }
-        return true;
-    }
-    return read_save(SAVE_PATH, seed);
 }

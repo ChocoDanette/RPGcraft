@@ -29,4 +29,8 @@ bool Install_Apply(const char *name, uint32_t crc, char *err, size_t err_size);
 // premieres versions, si celle de /Games existe bien.
 void Install_RemoveRootCopy(const char *name);
 
+// Supprime la partie sauvegardee, dans /Games et a la racine (premieres
+// versions du jeu).
+void Install_RemoveSave(const char *name);
+
 #endif

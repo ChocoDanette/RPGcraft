@@ -116,8 +116,9 @@ toute seule.
 
 Le jeu est installé dans `/Games` (`rpgcraft.nds`) et remplace la
 version précédente. Le fichier est vérifié avant le remplacement : si le
-téléchargement échoue, l'ancien jeu reste en place. `rpgcraft.sav` n'est pas
-modifié.
+téléchargement échoue, l'ancien jeu et la partie restent en place. Après une
+mise à jour, `rpgcraft.sav` est supprimé et la partie repart de zéro. Si le jeu
+était déjà à jour, la partie est conservée.
 
 **Wi-Fi** : avec une R4, la 3DS fonctionne en mode DS, qui ne gère que les
 réseaux 2,4 GHz **sans mot de passe** ou WEP, pas WPA/WPA2. Le plus simple est

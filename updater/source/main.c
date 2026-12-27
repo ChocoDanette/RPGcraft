@@ -5,8 +5,8 @@
 //   1. connexion au Wi-Fi (reseau memorise, puis reglages DS, puis liste) ;
 //   2. telechargement en HTTPS dans un fichier temporaire ;
 //   3. verification du fichier, relu depuis la carte ;
-//   4. remplacement. L'ancien jeu n'est touche qu'a cette derniere etape, et
-//      la sauvegarde rpgcraft.sav ne l'est jamais ;
+//   4. remplacement. L'ancien jeu n'est touche qu'a cette etape. La partie
+//      (rpgcraft.sav) est supprimee, sauf si le jeu etait deja a jour ;
 //   5. si une version plus recente de l'appli existe, elle s'installe aussi.
 
 #include <stdio.h>
@@ -35,8 +35,9 @@ static void quit(void)
     }
 }
 
-// Telecharge <name>.nds et l'installe dans /Games.
-static bool fetch(const char *name)
+// Telecharge <name>.nds et l'installe dans /Games. *changed (peut etre NULL)
+// indique si le contenu est different de la version precedente.
+static bool fetch(const char *name, bool *changed)
 {
     char file[32], msg[160];
     uint32_t crc;
@@ -47,6 +48,14 @@ static bool fetch(const char *name)
         remove(INSTALL_TMP);
         printf("\n\nEchec du telechargement :\n%s\n", msg);
         return false;
+    }
+
+    if (changed != NULL)
+    {
+        char path[64];
+        uint32_t old_crc;
+        snprintf(path, sizeof(path), GAMES_DIR "/%s", file);
+        *changed = !Install_FileCrc(path, &old_crc) || old_crc != crc;
     }
 
     printf("\nInstallation de %s\n", file);
@@ -82,7 +91,7 @@ static void update_app(void)
         && installed == latest)
         Install_RemoveRootCopy(APP);
     else if (ok)
-        ok = fetch(APP);
+        ok = fetch(APP, NULL);
 
     // Ce n'est pas grave : le jeu, lui, est deja a jour
     if (!ok)
@@ -98,7 +107,15 @@ static bool update(void)
         return false;
 
     printf("\nConnexion a GitHub...\n(peut prendre une minute)\n\n");
-    return fetch(GAME);
+
+    bool changed;
+    if (!fetch(GAME, &changed))
+        return false;
+    if (changed)
+        Install_RemoveSave(GAME);
+    else
+        printf("Deja a jour : partie conservee.\n");
+    return true;
 }
 
 int main(int argc, char *argv[])
@@ -118,8 +135,8 @@ int main(int argc, char *argv[])
            "  Installe le dernier build\n"
            "  de GitHub dans la carte SD :\n"
            "  /Games/rpgcraft.nds\n\n"
-           "  Ta sauvegarde n'est pas\n"
-           "  modifiee.\n\n"
+           "  Une nouvelle version efface\n"
+           "  ta partie (rpgcraft.sav).\n\n"
            "Journal Wi-Fi :\n");
     // Le coeur ARM7 gere la puce Wi-Fi : sa version "debug" ecrit ici le
     // detail des echanges avec le point d'acces.
