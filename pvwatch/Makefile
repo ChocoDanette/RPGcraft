@@ -38,7 +38,7 @@ NITROFSDIR	:=
 # Defines passed to all files
 # ---------------------------
 
-DEFINES		:= $(EXTRA) # -DPOSE ou -DAUTOBENCH=60 : captures et mesures
+DEFINES		:=
 # Numero affiche dans le jeu : make BUILD_ID=12 (utilise par GitHub Actions)
 ifneq ($(BUILD_ID),)
 DEFINES		+= -DBUILD_ID='"$(BUILD_ID)"'

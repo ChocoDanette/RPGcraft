@@ -169,10 +169,26 @@ chunk est placé dans le monde par une translation.
 
 ## PVwatch
 
-Second jeu, indépendant de RPGcraft : un FPS à héros contre des robots, pour
-l'instant à l'état de prototype qui mesure les performances. `make -C pvwatch`
-produit `pvwatch/pvwatch.nds`. Croix : bouger ; stylet ou ABXY : viser ;
-L : tirer ; R : sauter ; START : plus de robots ; SELECT : mesure de 30 s.
+Second jeu, indépendant de RPGcraft : un FPS à héros contre des robots.
+`make -C pvwatch` produit `pvwatch/pvwatch.nds`.
+
+**Capture de point** : deux équipes de 6, le joueur et 5 alliés contre 6 robots
+(2 tanks à bouclier, 2 attaquants et 2 soigneurs de chaque côté). Le point
+s'ouvre au bout de 15 s. Il faut être seuls dessus pour le capturer, puis le
+tenir 70 s en tout. Trois niveaux de difficulté.
+
+Croix : bouger ; stylet ou ABXY : viser ; L ou R : tirer ; double appui du
+stylet : sauter ; boutons de l'écran du bas : élan et grenade ; START : pause ;
+SELECT : mesures de performance.
+
+```
+pvwatch/source/game.c     règles, PNJ, tirs
+pvwatch/source/arena.c    décor, collisions, chemin vers le point
+pvwatch/source/render.c   dessin 3D
+pvwatch/source/panel.c    écran du bas (minicarte, pouvoirs, textes)
+pvwatch/source/models.c   formes, textures et personnages
+pvwatch/outils/           parties simulées sur PC, pour régler l'équilibre
+```
 
 ## Prochaines étapes
 
