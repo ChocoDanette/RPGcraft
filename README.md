@@ -110,14 +110,17 @@ toute seule.
 **À chaque mise à jour** :
 
 1. sur GitHub, **Actions > Compilation du .nds > Run workflow**, choisis la
-   branche (`main` ou celle d'une pull request) et attends la coche verte ;
-2. sur la console, lance `rpgcraft-maj.nds` depuis le menu de la R4 ;
-3. à la fin, relance la R4 et ouvre `rpgcraft.nds`.
+   branche (`main` ou celle d'une pull request) et le jeu (`rpgcraft` ou
+   `pvwatch`), puis attends la coche verte ;
+2. sur la console, lance `rpgcraft-maj.nds` depuis le menu de la R4 et choisis
+   le même jeu ;
+3. à la fin, relance la R4 et ouvre `rpgcraft.nds` ou `pvwatch.nds`.
 
-Le jeu est installé dans `/Games` (`rpgcraft.nds`) et remplace la
+Publier ou installer un jeu ne change pas l'autre. Le jeu est installé dans
+`/Games` et remplace la
 version précédente. Le fichier est vérifié avant le remplacement : si le
 téléchargement échoue, l'ancien jeu et la partie restent en place. Après une
-mise à jour, `rpgcraft.sav` est supprimé et la partie repart de zéro. Si le jeu
+mise à jour, la sauvegarde du jeu (`.sav`) est supprimée et la partie repart de zéro. Si le jeu
 était déjà à jour, la partie est conservée.
 
 **Wi-Fi** : avec une R4, la 3DS fonctionne en mode DS, qui ne gère que les
@@ -156,12 +159,20 @@ source/zone.c       chantiers en zone (miner / construire un rectangle)
 source/daynight.c   heure, lumière et couleur du ciel
 source/textures.c   textures des blocs, générées au démarrage
 source/save.c       sauvegarde et chargement sur la carte SD
+pvwatch/            PVwatch, prototype de FPS à héros contre robots (voir plus bas)
 updater/            appli de mise à jour par Wi-Fi (rpgcraft-maj.nds)
 ```
 
 Unités : un bloc mesure 0,5 unité 3D. La DS limite les coordonnées des sommets
 à ±8 unités : les sommets de chaque chunk sont donc relatifs à son coin, et le
 chunk est placé dans le monde par une translation.
+
+## PVwatch
+
+Second jeu, indépendant de RPGcraft : un FPS à héros contre des robots, pour
+l'instant à l'état de prototype qui mesure les performances. `make -C pvwatch`
+produit `pvwatch/pvwatch.nds`. Croix : bouger ; stylet ou ABXY : viser ;
+L : tirer ; R : sauter ; START : plus de robots ; SELECT : mesure de 30 s.
 
 ## Prochaines étapes
 

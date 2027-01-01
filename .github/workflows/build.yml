@@ -2,7 +2,7 @@
 # dans l'onglet "Actions" (section "Artifacts" de chaque execution).
 #
 # Lance a la main (Actions > Compilation du .nds > Run workflow), il publie en
-# plus le jeu dans la release "console". Son adresse ne change jamais :
+# plus le jeu choisi dans la release "console", sans toucher a l'autre. Son adresse ne change jamais :
 # c'est la que l'appli de mise a jour (updater/) le telecharge.
 name: Compilation du .nds
 
@@ -11,6 +11,12 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      jeu:
+        description: Jeu a publier pour la console
+        type: choice
+        options: [rpgcraft, pvwatch]
+        default: rpgcraft
 
 permissions:
   contents: read
@@ -35,6 +41,23 @@ jobs:
           path: rpgcraft.nds
           if-no-files-found: error
 
+  pvwatch:
+    runs-on: ubuntu-latest
+    container: skylyrac/blocksds:dev-v2.0.2
+    steps:
+      - name: Recuperer le code
+        uses: actions/checkout@v4
+
+      - name: Compiler
+        run: make -C pvwatch BUILD_ID=${{ github.run_number }}
+
+      - name: Publier le .nds
+        uses: actions/upload-artifact@v4
+        with:
+          name: pvwatch-${{ github.sha }}
+          path: pvwatch/pvwatch.nds
+          if-no-files-found: error
+
   updater:
     runs-on: ubuntu-latest
     # Version plus recente que pour le jeu : elle corrige des problemes de
@@ -56,7 +79,7 @@ jobs:
 
   release:
     if: github.event_name == 'workflow_dispatch'
-    needs: [build, updater]
+    needs: [build, pvwatch, updater]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -65,6 +88,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       BRANCHE: ${{ github.ref_name }}
+      JEU: ${{ inputs.jeu }}
     steps:
       - name: Recuperer les certificats de l'appli de mise a jour
         uses: actions/checkout@v4
@@ -74,13 +98,13 @@ jobs:
       - name: Recuperer les .nds compiles
         uses: actions/download-artifact@v4
         with:
-          pattern: rpgcraft-*
+          pattern: "{rpgcraft,pvwatch}-*"
           merge-multiple: true
           path: nds
 
       - name: Publier pour la console
         run: |
-          notes="Branche $BRANCHE, commit $GITHUB_SHA, $(date -u '+%d/%m/%Y %H:%M') UTC."
+          notes="Dernier jeu publie : $JEU. Branche $BRANCHE, commit $GITHUB_SHA, $(date -u '+%d/%m/%Y %H:%M') UTC."
           if gh release view console > /dev/null 2>&1; then
               gh release edit console --notes "$notes"
           else
@@ -90,7 +114,7 @@ jobs:
           python3 -c 'import sys, zlib; print("%08x" % zlib.crc32(open(sys.argv[1], "rb").read()))' \
               nds/rpgcraft-maj.nds > nds/rpgcraft-maj.crc
           gh release upload console --clobber \
-              nds/rpgcraft.nds nds/rpgcraft-maj.nds nds/rpgcraft-maj.crc
+              "nds/$JEU.nds" nds/rpgcraft-maj.nds nds/rpgcraft-maj.crc
 
       # Les premieres versions de l'appli installent a la racine de la carte le
       # rpgcraft.nds de la release "dernier-build". On y met la nouvelle appli :
@@ -113,5 +137,5 @@ jobs:
           mkdir vide
           curl -fsSL --retry 5 --retry-all-errors \
               --cacert updater/certs/racines.bin --capath vide -o recu.nds \
-              "https://github.com/$GH_REPO/releases/download/console/rpgcraft.nds"
-          cmp recu.nds nds/rpgcraft.nds
+              "https://github.com/$GH_REPO/releases/download/console/$JEU.nds"
+          cmp recu.nds "nds/$JEU.nds"

@@ -1,12 +1,13 @@
-// RPGcraft - appli de mise a jour par Wi-Fi
+// RPGcraft et PVwatch - appli de mise a jour par Wi-Fi
 //
-// Se connecte a Internet, telecharge le dernier rpgcraft.nds publie sur GitHub
-// et remplace celui du dossier /Games de la carte SD. Deroulement :
+// Demande quel jeu installer, se connecte a Internet, telecharge son dernier
+// .nds publie sur GitHub et remplace celui du dossier /Games de la carte SD.
+// Deroulement :
 //   1. connexion au Wi-Fi (reseau memorise, puis reglages DS, puis liste) ;
 //   2. telechargement en HTTPS dans un fichier temporaire ;
 //   3. verification du fichier, relu depuis la carte ;
 //   4. remplacement. L'ancien jeu n'est touche qu'a cette etape. La partie
-//      (rpgcraft.sav) est supprimee, sauf si le jeu etait deja a jour ;
+//      (<jeu>.sav) est supprimee, sauf si le jeu etait deja a jour ;
 //   5. si une version plus recente de l'appli existe, elle s'installe aussi.
 
 #include <stdio.h>
@@ -18,8 +19,18 @@
 #include "install.h"
 #include "net.h"
 
-#define GAME "rpgcraft"
-#define APP  "rpgcraft-maj"
+#define APP "rpgcraft-maj"
+
+// Jeux proposes : <file>.nds doit etre dans la release "console"
+typedef struct {
+    const char *title;
+    const char *file; // sans extension
+} Game;
+static const Game games[] = {
+    { "RPGcraft", "rpgcraft" },
+    { "PVwatch", "pvwatch" },
+};
+#define NUM_GAMES (int)(sizeof(games) / sizeof(games[0]))
 
 static PrintConsole top, bottom;
 
@@ -98,9 +109,41 @@ static void update_app(void)
         printf("L'appli n'a pas ete mise a jour.\n");
 }
 
-static bool update(void)
+// Menu de depart
+static const Game *choose_game(void)
 {
+    int cursor = 0;
 
+    consoleSelect(&bottom);
+    while (1)
+    {
+        consoleClear();
+        printf("Quel jeu installer ?\n\n");
+        for (int i = 0; i < NUM_GAMES; i++)
+            printf("%c %s\n", i == cursor ? '>' : ' ', games[i].title);
+        printf("\nHAUT / BAS : choisir\nA : installer\nSTART : eteindre\n");
+
+        int keys;
+        do
+        {
+            cothread_yield_irq(IRQ_VBLANK);
+            scanKeys();
+            keys = keysDown() & (KEY_UP | KEY_DOWN | KEY_A | KEY_START);
+        } while (keys == 0);
+
+        if (keys & KEY_START)
+            systemShutDown();
+        if (keys & KEY_A)
+            return &games[cursor];
+        if ((keys & KEY_DOWN) && cursor < NUM_GAMES - 1)
+            cursor++;
+        if ((keys & KEY_UP) && cursor > 0)
+            cursor--;
+    }
+}
+
+static bool update(const Game *game)
+{
     consoleSelect(&bottom);
     consoleClear();
     if (!Net_Connect())
@@ -109,10 +152,10 @@ static bool update(void)
     printf("\nConnexion a GitHub...\n(peut prendre une minute)\n\n");
 
     bool changed;
-    if (!fetch(GAME, &changed))
+    if (!fetch(game->file, &changed))
         return false;
     if (changed)
-        Install_RemoveSave(GAME);
+        Install_RemoveSave(game->file);
     else
         printf("Deja a jour : partie conservee.\n");
     return true;
@@ -130,13 +173,13 @@ int main(int argc, char *argv[])
     consoleInit(&bottom, 3, BgType_Text4bpp, BgSize_T_256x256, 31, 0, false, true);
 
     consoleSelect(&top);
-    printf("\n  RPGcraft - Mise a jour\n"
-           "  ----------------------\n\n"
+    printf("\n  Mise a jour des jeux\n"
+           "  --------------------\n\n"
            "  Installe le dernier build\n"
-           "  de GitHub dans la carte SD :\n"
-           "  /Games/rpgcraft.nds\n\n"
+           "  de GitHub dans le dossier\n"
+           "  /Games de la carte SD.\n\n"
            "  Une nouvelle version efface\n"
-           "  ta partie (rpgcraft.sav).\n\n"
+           "  la partie de ce jeu (.sav).\n\n"
            "Journal Wi-Fi :\n");
     // Le coeur ARM7 gere la puce Wi-Fi : sa version "debug" ecrit ici le
     // detail des echanges avec le point d'acces.
@@ -149,7 +192,8 @@ int main(int argc, char *argv[])
         quit();
     }
     Install_Init();
-    Install_Recover(GAME);
+    for (int i = 0; i < NUM_GAMES; i++)
+        Install_Recover(games[i].file);
     Install_Recover(APP);
 
     if (!Net_Init())
@@ -158,7 +202,8 @@ int main(int argc, char *argv[])
         quit();
     }
 
-    while (!update())
+    const Game *game = choose_game();
+    while (!update(game))
     {
         printf("\nLe jeu installe n'a pas change.\n"
                "A : reessayer\nSTART : eteindre\n");
@@ -176,7 +221,7 @@ int main(int argc, char *argv[])
     update_app();
 
     printf("\nMise a jour terminee !\n\n"
-           "Relance la R4 et choisis\nrpgcraft.nds dans /Games.\n");
+           "Relance la R4 et choisis\n%s.nds dans /Games.\n", game->file);
     Net_Stop();
     quit();
     return 0;
