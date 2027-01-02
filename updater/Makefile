@@ -8,7 +8,7 @@ export BLOCKSDS		?= /opt/wonderful/thirdparty/blocksds/core
 export BLOCKSDSEXT	?= /opt/wonderful/thirdparty/blocksds/external
 
 NAME		:= rpgcraft-maj
-GAME_TITLE	:= RPGcraft - Mise a jour
+GAME_TITLE	:= Mise a jour RPGcraft/PVwatch
 GAME_SUBTITLE	:= Telecharge le dernier build
 GAME_AUTHOR	:= ChocoDanette
 

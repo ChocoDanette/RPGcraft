@@ -110,14 +110,17 @@ toute seule.
 **À chaque mise à jour** :
 
 1. sur GitHub, **Actions > Compilation du .nds > Run workflow**, choisis la
-   branche (`main` ou celle d'une pull request) et attends la coche verte ;
-2. sur la console, lance `rpgcraft-maj.nds` depuis le menu de la R4 ;
-3. à la fin, relance la R4 et ouvre `rpgcraft.nds`.
+   branche (`main` ou celle d'une pull request) et le jeu (`rpgcraft` ou
+   `pvwatch`), puis attends la coche verte ;
+2. sur la console, lance `rpgcraft-maj.nds` depuis le menu de la R4 et choisis
+   le même jeu ;
+3. à la fin, relance la R4 et ouvre `rpgcraft.nds` ou `pvwatch.nds`.
 
-Le jeu est installé dans `/Games` (`rpgcraft.nds`) et remplace la
+Publier ou installer un jeu ne change pas l'autre. Le jeu est installé dans
+`/Games` et remplace la
 version précédente. Le fichier est vérifié avant le remplacement : si le
 téléchargement échoue, l'ancien jeu et la partie restent en place. Après une
-mise à jour, `rpgcraft.sav` est supprimé et la partie repart de zéro. Si le jeu
+mise à jour, la sauvegarde du jeu (`.sav`) est supprimée et la partie repart de zéro. Si le jeu
 était déjà à jour, la partie est conservée.
 
 **Wi-Fi** : avec une R4, la 3DS fonctionne en mode DS, qui ne gère que les
@@ -156,12 +159,42 @@ source/zone.c       chantiers en zone (miner / construire un rectangle)
 source/daynight.c   heure, lumière et couleur du ciel
 source/textures.c   textures des blocs, générées au démarrage
 source/save.c       sauvegarde et chargement sur la carte SD
+pvwatch/            PVwatch, prototype de FPS à héros contre robots (voir plus bas)
 updater/            appli de mise à jour par Wi-Fi (rpgcraft-maj.nds)
 ```
 
 Unités : un bloc mesure 0,5 unité 3D. La DS limite les coordonnées des sommets
 à ±8 unités : les sommets de chaque chunk sont donc relatifs à son coin, et le
 chunk est placé dans le monde par une translation.
+
+## PVwatch
+
+Second jeu, indépendant de RPGcraft : un FPS à héros contre des robots.
+`make -C pvwatch` produit `pvwatch/pvwatch.nds`.
+
+**Capture de point** : deux équipes de 6, le joueur et 5 alliés contre 6 robots
+(2 tanks à bouclier, 2 attaquants et 2 soigneurs de chaque côté). Le point
+s'ouvre au bout de 15 s. Il faut être seuls dessus pour le capturer, puis le
+tenir 70 s en tout. Trois niveaux de difficulté.
+
+Commandes façon clavier-souris : tout l'écran du bas sert de tapis de souris.
+
+- croix ou stick : bouger ; deux appuis rapides dans une direction : élan ;
+- glisser le stylet : viser ; le tapoter : sauter (ou lancer l'élan ou la
+  grenade sur leurs boutons) ;
+- L ou R : tirer ; ABXY : viser sans stylet ;
+- START : pause ; SELECT : mesures de performance ;
+- gauche / droite, sur le titre ou en pause : sensibilité de 1 à 9.
+
+```
+pvwatch/source/game.c     règles, PNJ, tirs
+pvwatch/source/arena.c    décor, collisions, chemin vers le point
+pvwatch/source/render.c   dessin 3D
+pvwatch/source/controls.c visée, saut, élan
+pvwatch/source/panel.c    écran du bas (minicarte, pouvoirs, textes)
+pvwatch/source/models.c   formes, textures et personnages
+pvwatch/outils/           parties simulées sur PC, pour régler l'équilibre
+```
 
 ## Prochaines étapes
 
