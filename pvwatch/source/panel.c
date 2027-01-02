@@ -4,6 +4,7 @@
 #include <stdio.h>
 
 #include "arena.h"
+#include "controls.h"
 #include "game.h"
 #include "panel.h"
 
@@ -141,11 +142,12 @@ void Panel_Show(Screen screen, int level)
         printf("\x1b[1;12HPVwatch\x1b[2;8H" BUILD_NAME "\x1b[4;5HCapture de point 6c6");
         for (int i = 0; i < 3; i++)
             printf("\x1b[%d;%dH%c %s", 7 + i * 3, 10, i == level ? '>' : ' ', level_name[i]);
-        printf("\x1b[17;1HCroix : bouger  Stylet : viser"
-               "\x1b[18;1HL ou R : tirer"
-               "\x1b[19;1HDouble appui : sauter"
-               "\x1b[20;1HEcran du bas : tes 2 pouvoirs"
-               "\x1b[22;1HTouche une difficulte ou A");
+        printf("\x1b[16;5HSensibilite  < %d >", sensitivity);
+        printf("\x1b[18;1HCroix/stick : bouger (x2 elan)"
+               "\x1b[19;1HStylet      : glisser = viser"
+               "\x1b[20;1H              tapoter = sauter"
+               "\x1b[21;1HL           : tirer"
+               "\x1b[23;1HTouche une difficulte ou A");
         return;
     }
     fill(0, 0, 256, 192, P_BACK);
@@ -212,6 +214,15 @@ void Panel_Update(Screen screen)
     oamUpdate(&oamSub);
     if (g.frame % 12 == 0)
         print_status();
+}
+
+void Panel_Pause(bool on)
+{
+    if (on)
+        printf("\x1b[15;0HPAUSE\x1b[16;0HSensib. < %d >\x1b[17;0HSTART:reprend\x1b[18;0HSELECT:quitte", sensitivity);
+    else
+        for (int i = 15; i < 19; i++)
+            printf("\x1b[%d;0H%13s", i, "");
 }
 
 void Panel_Perf(int usec, int polys)

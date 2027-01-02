@@ -1,66 +1,18 @@
 // PVwatch - FPS a heros contre robots pour Nintendo DS
 //
 // Ecran du haut : la partie en 3D (render.c).
-// Ecran du bas  : visee au stylet, minicarte, pouvoirs (panel.c).
+// Ecran du bas  : minicarte, pouvoirs (panel.c) et visee (controls.c).
 // Regles et PNJ : game.c. Decor et chemins : arena.c.
 #include <stdio.h>
 
 #include "arena.h"
+#include "controls.h"
 #include "game.h"
 #include "panel.h"
 #include "render.h"
 
 static volatile u32 vblanks;
 static void on_vblank(void) { vblanks++; }
-
-static int yaw, pitch;
-
-// Visee au stylet ou avec ABXY ; double appui bref = sauter
-static void read_input(Input *in)
-{
-    static touchPosition last;
-    static bool aiming;
-    static int press_frame, press_move, tap_frame = -100, frame;
-    int held = keysHeld(), down = keysDown();
-    touchPosition t;
-
-    frame++;
-    touchRead(&t);
-    memset(in, 0, sizeof(*in));
-    if (down & KEY_TOUCH)
-    {
-        TouchButton b = Panel_Button(t.px, t.py);
-        in->dash = b == TOUCH_DASH;
-        in->grenade = b == TOUCH_GRENADE;
-        aiming = b == TOUCH_NONE;
-        if (aiming && frame - tap_frame < 18)
-            in->jump = true;
-        press_frame = frame;
-        press_move = 0;
-        last = t;
-    }
-    else if ((held & KEY_TOUCH) && aiming)
-    {
-        int dx = t.px - last.px, dy = t.py - last.py;
-        yaw += dx * 60;
-        pitch -= dy * 45;
-        press_move += abs(dx) + abs(dy);
-        last = t;
-    }
-    if ((keysUp() & KEY_TOUCH) && aiming)
-        tap_frame = frame - press_frame < 12 && press_move < 8 ? frame : -100;
-
-    yaw += (!!(held & KEY_A) - !!(held & KEY_Y)) * 220;
-    pitch += (!!(held & KEY_X) - !!(held & KEY_B)) * 150;
-    yaw &= 32767;
-    pitch = pitch > 7000 ? 7000 : pitch < -7000 ? -7000 : pitch;
-
-    in->yaw = yaw;
-    in->pitch = pitch;
-    in->fwd = !!(held & KEY_UP) - !!(held & KEY_DOWN);
-    in->side = !!(held & KEY_RIGHT) - !!(held & KEY_LEFT);
-    in->fire = held & (KEY_L | KEY_R);
-}
 
 int main(void)
 {
@@ -107,7 +59,7 @@ int main(void)
                     start = true;
                 }
             }
-            if (level != old)
+            if (Controls_Sensitivity(down) || level != old)
                 Panel_Show(screen, level);
             if (down & (KEY_A | KEY_START))
                 start = true;
@@ -123,14 +75,15 @@ int main(void)
         else if (screen == SCREEN_PLAY && (down & KEY_START))
         {
             // Pause
-            printf("\x1b[16;0HPAUSE  START : reprendre\x1b[17;0HSELECT : quitter");
             do
             {
+                Panel_Pause(true);
                 swiWaitForVBlank();
                 scanKeys();
                 down = keysDown();
+                Controls_Sensitivity(down);
             } while (!(down & (KEY_START | KEY_SELECT)));
-            printf("\x1b[16;0H%24s\x1b[17;0H%16s", "", "");
+            Panel_Pause(false);
             if (down & KEY_SELECT)
             {
                 screen = SCREEN_TITLE;
@@ -146,17 +99,17 @@ int main(void)
             srand(seed);
             Game_Start(level, true);
             screen = SCREEN_PLAY;
-            yaw = pitch = 0;
+            Controls_Reset();
             Panel_Show(screen, level);
         }
 
         Input in = { 0 };
         if (screen == SCREEN_PLAY)
-            read_input(&in);
+            Controls_Read(&in);
         bool was_dead = g.act[0].dead;
         Game_Update(&in);
         if (was_dead && !g.act[0].dead) // reapparition : face a la porte
-            yaw = pitch = 0;
+            Controls_Reset();
 
         if (screen == SCREEN_PLAY && g.winner >= 0)
         {
@@ -167,6 +120,8 @@ int main(void)
         if (end_wait)
             end_wait--;
 
+        // Le personnage garde le dernier regard (utile pendant la reapparition)
+        int yaw = g.act[0].yaw, pitch = in.pitch;
         View v;
         if (screen == SCREEN_PLAY && !g.act[0].dead)
         {

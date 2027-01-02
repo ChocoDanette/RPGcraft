@@ -177,14 +177,20 @@ Second jeu, indépendant de RPGcraft : un FPS à héros contre des robots.
 s'ouvre au bout de 15 s. Il faut être seuls dessus pour le capturer, puis le
 tenir 70 s en tout. Trois niveaux de difficulté.
 
-Croix : bouger ; stylet ou ABXY : viser ; L ou R : tirer ; double appui du
-stylet : sauter ; boutons de l'écran du bas : élan et grenade ; START : pause ;
-SELECT : mesures de performance.
+Commandes façon clavier-souris : tout l'écran du bas sert de tapis de souris.
+
+- croix ou stick : bouger ; deux appuis rapides dans une direction : élan ;
+- glisser le stylet : viser ; le tapoter : sauter (ou lancer l'élan ou la
+  grenade sur leurs boutons) ;
+- L ou R : tirer ; ABXY : viser sans stylet ;
+- START : pause ; SELECT : mesures de performance ;
+- gauche / droite, sur le titre ou en pause : sensibilité de 1 à 9.
 
 ```
 pvwatch/source/game.c     règles, PNJ, tirs
 pvwatch/source/arena.c    décor, collisions, chemin vers le point
 pvwatch/source/render.c   dessin 3D
+pvwatch/source/controls.c visée, saut, élan
 pvwatch/source/panel.c    écran du bas (minicarte, pouvoirs, textes)
 pvwatch/source/models.c   formes, textures et personnages
 pvwatch/outils/           parties simulées sur PC, pour régler l'équilibre
